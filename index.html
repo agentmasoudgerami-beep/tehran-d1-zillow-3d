@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="زیلو ۳ بعدی (نسخه ۳ — پرچم‌دار) — نقشه ماهواره‌ای سه‌بعدی، امتیازدهی مشارکت، کشف بسته‌های تجمیعی، داشبورد ۲۵ محله و تور سینمایی منطقه ۱ تهران">
+<title>زیلو ۳ بعدی · نسخه ۳ | نقشه، تجمیع و تحلیل مشارکت منطقه ۱ تهران</title>
+<link rel="stylesheet" href="assets/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230a1120'/%3E%3Cpath d='M14 46V18l18 14V18l18 14v14H35V32L17 18v28z' fill='%23f5c451'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+
+  <!-- ======================= نقشه سه‌بعدی ======================= -->
+  <div id="map" aria-label="نقشه سه‌بعدی منطقه ۱ تهران"></div>
+
+  <!-- ======================= صفحه بارگذاری ======================= -->
+  <div id="loader" role="status" aria-live="polite">
+    <div class="loader-card">
+      <div class="loader-logo" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="54" height="54"><rect width="64" height="64" rx="15" fill="#0f1a2e"/><path d="M13 47V17l19 15V17l19 15v15H36V31L16 16v31z" fill="#f5c451"/></svg>
+      </div>
+      <h1 class="loader-title">زیلو <span>۳ بعدی</span> · منطقه ۱</h1>
+      <p class="loader-sub">نقشه ماهواره‌ای سه‌بعدی + موتور امتیازدهی مشارکت در ساخت</p>
+      <div class="loader-bar"><div id="loader-fill"></div></div>
+      <p id="loader-step" class="loader-step">در حال آماده‌سازی…</p>
+    </div>
+  </div>
+
+  <!-- ======================= سربرگ شیشه‌ای ======================= -->
+  <header id="topbar">
+    <div class="brand" title="زیلو ۳ بعدی — منطقه ۱ تهران">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="30" height="30"><rect width="64" height="64" rx="14" fill="rgba(245,196,81,.14)"/><path d="M13 47V17l19 15V17l19 15v15H36V31L16 16v31z" fill="currentColor"/></svg>
+      </span>
+      <div class="brand-text">
+        <strong>زیلو <em>۳ بعدی</em></strong>
+        <span>منطقه ۱ تهران · تحلیل مشارکت</span>
+      </div>
+    </div>
+
+    <div class="search-wrap" role="search">
+      <svg class="search-ico" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15zm10 2.5l-4.8-4.8"/></svg>
+      <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="جستجوی محله، برج، معبر یا کد ۱۱ رقمی پلاک…" aria-label="جستجو در نقشه" aria-controls="search-results" aria-expanded="false">
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+      <div id="search-results" class="search-results" role="listbox" hidden></div>
+    </div>
+
+    <div class="kpis" aria-label="آمار کلی منطقه ۱">
+      <span class="kpi"><b id="kpi-parcels">۳۴٬۹۱۵</b><i>قطعه</i></span>
+      <span class="kpi"><b id="kpi-towers">۲۲۴</b><i>برج شاخص</i></span>
+      <span class="kpi kpi-gold"><b id="kpi-jv">۶۸</b><i>میانگین امتیاز مشارکت</i></span>
+    </div>
+
+    <div class="top-actions">
+      <button id="btn-opps" class="top-btn" type="button" title="برترین فرصت‌های مشارکت">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 4h8v5a4 4 0 01-8 0V4zm0 2H5v1.5A2.5 2.5 0 007.5 10M16 6h3v1.5A2.5 2.5 0 0116.5 10M12 13v4m-3 3h6m-6 0c0-2 .8-3 3-3s3 1 3 3"/></svg>
+        <span>فرصت‌ها</span>
+      </button>
+      <button id="btn-hoods" class="top-btn" type="button" title="داشبورد تحلیل مقایسه‌ای ۲۵ محله">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 20h16M7 20V11m5 9V4m5 16v-7"/></svg>
+        <span>تحلیل محله‌ها</span>
+      </button>
+      <button id="btn-tour" class="top-btn" type="button" title="تورهای سینمایی هوایی سه‌بعدی">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M3 12l18-8-6 18-3.5-7L3 12z"/></svg>
+        <span>تور هوایی</span>
+      </button>
+      <button id="btn-shortlist" class="top-btn" type="button" title="سبد بررسی و مقایسه">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8L12 3.6z"/></svg>
+        <span>سبد بررسی</span>
+        <span id="shortlist-count" class="badge" hidden>۰</span>
+      </button>
+      <button id="btn-info" class="icon-btn" type="button" title="روش‌شناسی، منابع و محدودیت‌ها" aria-label="درباره داده‌ها و روش‌شناسی">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/><path fill="currentColor" d="M11 10.5h2V17h-2zM11 6.6h2v2.2h-2z"/></svg>
+      </button>
+      <button id="btn-theme" class="icon-btn" type="button" title="تغییر پوسته روشن/تیره" aria-label="تغییر پوسته">
+        <svg class="ico-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 14.6A8.6 8.6 0 019.4 3.5a8.6 8.6 0 1011.1 11.1z"/></svg>
+        <svg class="ico-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></g></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ======================= کنترل‌های شناور نقشه ======================= -->
+  <div id="map-ctrls" aria-label="کنترل‌های دوربین">
+    <button id="ctl-compass" class="map-ctl" type="button" title="شمال بالا (بازنشانی چرخش)" aria-label="شمال بالا">
+      <svg id="compass-needle" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 2.5l3 8.5h-6l3-8.5z" fill="#f87171"/><path d="M12 21.5l-3-8.5h6l-3 8.5z" fill="currentColor" opacity=".55"/><circle cx="12" cy="12" r="10.2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".35"/></svg>
+    </button>
+    <div class="ctl-stack">
+      <button id="ctl-zoom-in" class="map-ctl" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی">+</button>
+      <button id="ctl-zoom-out" class="map-ctl" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی">−</button>
+    </div>
+    <button id="ctl-3d" class="map-ctl map-ctl-wide" type="button" title="تغییر نمای دوبعدی/سه‌بعدی (کلید 2/3)">3D</button>
+    <button id="ctl-orbit" class="map-ctl" type="button" title="چرخش آرام دور محدوده انتخابی" aria-label="چرخش خودکار">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M20 12a8 8 0 11-2.3-5.6M20 4v4.5h-4.5"/></svg>
+    </button>
+    <button id="ctl-reset" class="map-ctl" type="button" title="بازنشانی نمای کل منطقه ۱" aria-label="بازنشانی نما">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M4 11.5L12 4l8 7.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg>
+    </button>
+  </div>
+
+  <!-- ======================= کنترل نقشه (داک شیشه‌ای) ======================= -->
+  <aside id="dock" class="dock" aria-label="کنترل نقشه">
+    <div class="dock-head">
+      <div class="dock-title">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5M3 16l9 5 9-5"/></svg>
+        <h2>کنترل نقشه</h2>
+      </div>
+      <button id="dock-close" class="icon-btn sm" type="button" aria-label="بستن کنترل‌ها">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div class="dock-body">
+      <section class="dsec">
+        <h3>نقشه پایه</h3>
+        <div class="basemap-grid" id="basemap-grid" role="group" aria-label="انتخاب نقشه پایه">
+          <button type="button" class="bm-btn active" data-bm="sat">
+            <span class="bm-thumb bm-sat"></span><span class="bm-name">ماهواره‌ای زنده</span><span class="bm-tag">Esri</span>
+          </button>
+          <button type="button" class="bm-btn" data-bm="dark">
+            <span class="bm-thumb bm-dark"></span><span class="bm-name">خیابانی تیره</span><span class="bm-tag">Dark Gray</span>
+          </button>
+          <button type="button" class="bm-btn" data-bm="light">
+            <span class="bm-thumb bm-light"></span><span class="bm-name">خیابانی روشن</span><span class="bm-tag">Street</span>
+          </button>
+          <button type="button" class="bm-btn" data-bm="offline">
+            <span class="bm-thumb bm-off"></span><span class="bm-name">برداری آفلاین</span><span class="bm-tag">محلی</span>
+          </button>
+        </div>
+        <div id="tile-status" class="tile-status" aria-live="polite"><i class="dot"></i><span>در حال بارگذاری کاشی‌های ماهواره‌ای…</span></div>
+      </section>
+
+      <section class="dsec">
+        <h3>رنگ‌آمیزی قطعات</h3>
+        <div class="seg" id="color-modes" role="group" aria-label="حالت رنگ‌آمیزی قطعات">
+          <button type="button" class="seg-btn active" data-mode="jv">امتیاز مشارکت</button>
+          <button type="button" class="seg-btn" data-mode="zone">کد پهنه ۱۴۰۰</button>
+          <button type="button" class="seg-btn" data-mode="area">مساحت قطعه</button>
+        </div>
+        <div id="parcel-legend" class="legend"></div>
+      </section>
+
+      <section class="dsec">
+        <h3>لایه‌ها</h3>
+        <div class="toggles" id="layer-toggles">
+          <label class="tgl"><input type="checkbox" data-layer="buildings" checked><span class="tgl-track"></span><span class="tgl-label">ساختمان‌های سه‌بعدی <em id="cnt-bld"></em></span></label>
+          <label class="tgl"><input type="checkbox" data-layer="towers" checked><span class="tgl-track"></span><span class="tgl-label">برج‌های شاخص <em>۲۲۴</em></span></label>
+          <label class="tgl"><input type="checkbox" data-layer="parcels" checked><span class="tgl-track"></span><span class="tgl-label">قطعات parcel1 <em>۳۴٬۹۱۵</em></span></label>
+          <label class="tgl"><input type="checkbox" data-layer="zoning" checked><span class="tgl-track"></span><span class="tgl-label">پهنه‌بندی ۱۴۰۰ <em>۳۰۵</em></span></label>
+          <label class="tgl"><input type="checkbox" data-layer="parks" checked><span class="tgl-track"></span><span class="tgl-label">پارک، مترو و میراث</span></label>
+          <label class="tgl"><input type="checkbox" data-layer="agg" checked><span class="tgl-track"></span><span class="tgl-label">پلاک‌های قابل تجمیع <em id="cnt-agg"></em></span></label>
+          <label class="tgl"><input type="checkbox" data-layer="comm" checked><span class="tgl-track"></span><span class="tgl-label">مرز محله‌ها</span></label>
+        </div>
+      </section>
+
+      <section class="dsec">
+        <h3>دوربین سه‌بعدی</h3>
+        <div class="cam-row">
+          <button type="button" class="chip-btn" id="cam-tilt">نمای سه‌بعدی °۵۸</button>
+          <button type="button" class="chip-btn" id="cam-2d">نمای دوبعدی</button>
+        </div>
+        <div class="cam-row">
+          <button type="button" class="chip-btn" id="cam-rot-r">چرخش ۳۰° ↺</button>
+          <button type="button" class="chip-btn" id="cam-orbit">چرخش آرام</button>
+          <button type="button" class="chip-btn" id="cam-reset">بازنشانی</button>
+        </div>
+      </section>
+
+      <div class="dock-note">
+        <b>توجه:</b> ارتفاع ساختمان‌های سه‌بعدی «تخمینی نمایشی» است (ساختمان‌های عمومی بر پایه مساحت بنا و طبقات متعارف پهنه؛ برج‌های شاخص بر پایه طبقات اعلام‌شده در پروفایل). «اقدسیه» و «ازگل» در لایه parcel1 قطعه‌ای ندارند.
+      </div>
+    </div>
+  </aside>
+
+  <!-- ======================= راهنمای شناور (Hover) ======================= -->
+  <div id="tip" class="tip" hidden></div>
+
+  <!-- ======================= کشوی جزئیات (Inspector) ======================= -->
+  <aside id="inspector" class="drawer inspector" aria-label="جزئیات عارضه" hidden>
+    <div class="drawer-head">
+      <div class="insp-head">
+        <button id="insp-back" class="back-chip" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+          بازگشت
+        </button>
+        <span id="insp-kind" class="kind-badge">قطعه</span>
+        <h2 id="insp-title">…</h2>
+      </div>
+      <button id="insp-close" class="icon-btn sm" type="button" aria-label="بستن جزئیات">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="insp-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- ======================= کشوی فرصت‌های مشارکت ======================= -->
+  <aside id="opps-panel" class="drawer opps" aria-label="برترین فرصت‌های مشارکت" hidden>
+    <div class="drawer-head">
+      <div class="insp-head">
+        <span class="kind-badge gold">رتبه‌بندی هوشمند</span>
+        <h2>برترین فرصت‌های مشارکت</h2>
+      </div>
+      <button id="opps-close" class="icon-btn sm" type="button" aria-label="بستن فهرست فرصت‌ها">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="opps-filters">
+      <div class="opp-tabs" id="opp-tabs" role="tablist" aria-label="نوع فرصت">
+        <button type="button" class="opp-tab active" data-tab="single" role="tab" aria-selected="true">تک‌پلاک</button>
+        <button type="button" class="opp-tab" data-tab="agg" role="tab" aria-selected="false">بسته‌های تجمیعی <em id="agg-tab-count"></em></button>
+      </div>
+      <div id="opps-single-filters">
+      <div class="of-row">
+        <select id="of-hood" aria-label="فیلتر محله"><option value="">همه محله‌ها</option></select>
+        <select id="of-area" aria-label="حداقل مساحت">
+          <option value="0">هر مساحت</option>
+          <option value="300">≥ ۳۰۰ م²</option>
+          <option value="500">≥ ۵۰۰ م²</option>
+          <option value="1000">≥ ۱٬۰۰۰ م²</option>
+          <option value="2000">≥ ۲٬۰۰۰ م²</option>
+        </select>
+        <select id="of-group" aria-label="گروه پهنه">
+          <option value="RM">سکونت + مختلط (R/M)</option>
+          <option value="R">فقط سکونت (R)</option>
+          <option value="M">فقط مختلط (M)</option>
+        </select>
+      </div>
+      <div class="of-score">
+        <label for="of-score">حداقل امتیاز مشارکت: <b id="of-score-val">۵۵</b></label>
+        <input id="of-score" type="range" min="40" max="90" step="1" value="55">
+      </div>
+      <div class="of-meta"><span id="opps-count">…</span><span class="of-hint">مرتب‌شده بر اساس امتیاز مشارکت</span></div>
+      </div>
+      <div id="agg-filters" class="agg-filters" hidden>
+        <div class="of-row agg-row">
+          <select id="af-hood" aria-label="فیلتر محله بسته تجمیعی"><option value="">همه محله‌ها</option></select>
+          <select id="af-area" aria-label="حداقل مساحت تجمیعی">
+            <option value="0">هر مساحت</option>
+            <option value="1000">≥ ۱٬۰۰۰ م²</option>
+            <option value="1500">≥ ۱٬۵۰۰ م²</option>
+            <option value="2000">≥ ۲٬۰۰۰ م²</option>
+            <option value="3000">≥ ۳٬۰۰۰ م²</option>
+          </select>
+          <select id="af-owners" aria-label="حداکثر تعداد مالک">
+            <option value="0">هر تعداد مالک</option>
+            <option value="2">۲ مالک</option>
+            <option value="3">≤ ۳ مالک</option>
+          </select>
+        </div>
+        <div class="of-meta"><span id="agg-count">…</span><span class="of-hint">مرتب‌شده بر اساس امتیاز جذابیت تجمیع</span></div>
+        <div class="agg-filter-note">تشخیص هندسی مبتنی بر هم‌مرزی قطعات parcel1 (بازه مشترک ≥ ۴ متر) — بدون اطلاع از وضعیت مالکیت/تفکیک واقعی.</div>
+      </div>
+    </div>
+    <div id="opps-list" class="drawer-body opps-list"></div>
+    <div id="agg-list" class="drawer-body opps-list agg-list" hidden></div>
+  </aside>
+
+  <!-- ======================= کشوی سبد بررسی / مقایسه ======================= -->
+  <aside id="shortlist-panel" class="drawer shortlist" aria-label="سبد بررسی و مقایسه" hidden>
+    <div class="drawer-head">
+      <div class="insp-head">
+        <span class="kind-badge emerald">سبد بررسی</span>
+        <h2>مقایسه و پیگیری</h2>
+      </div>
+      <button id="shortlist-close" class="icon-btn sm" type="button" aria-label="بستن سبد بررسی">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="shortlist-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- ======================= نوار پایین موبایل ======================= -->
+  <nav id="mobile-bar" aria-label="کنترل‌های موبایل">
+    <button type="button" data-act="dock">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5M3 16l9 5 9-5"/></svg>
+      <span>لایه‌ها</span>
+    </button>
+    <button type="button" data-act="opps">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 4h8v5a4 4 0 01-8 0V4zm0 2H5v1.5A2.5 2.5 0 007.5 10M16 6h3v1.5A2.5 2.5 0 0116.5 10M12 13v4m-3 3h6m-6 0c0-2 .8-3 3-3s3 1 3 3"/></svg>
+      <span>فرصت‌ها</span>
+    </button>
+    <button type="button" data-act="hoods">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 20h16M7 20V11m5 9V4m5 16v-7"/></svg>
+      <span>تحلیل</span>
+    </button>
+    <button type="button" data-act="tour">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M3 12l18-8-6 18-3.5-7L3 12z"/></svg>
+      <span>تور</span>
+    </button>
+    <button type="button" data-act="shortlist">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8L12 3.6z"/></svg>
+      <span>سبد</span>
+      <span id="shortlist-count-m" class="badge" hidden>۰</span>
+    </button>
+  </nav>
+
+  <!-- ======================= مودال روش‌شناسی ======================= -->
+  <div id="info-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="info-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="info-title">درباره داده‌ها، روش امتیازدهی و محدودیت‌ها</h2>
+        <button id="info-close" class="icon-btn sm" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="info-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================= داشبورد تحلیل محله‌ها ======================= -->
+  <div id="hoods-modal" class="modal hoods-modal" hidden role="dialog" aria-modal="true" aria-labelledby="hoods-title">
+    <div class="modal-card hoods-card">
+      <div class="modal-head hoods-head">
+        <div class="hoods-head-txt">
+          <span class="kind-badge gold">ماتریس مقایسه ۲۵ محله</span>
+          <h2 id="hoods-title">تحلیل محله‌های منطقه ۱</h2>
+          <p class="hoods-sub">امتیاز مشارکت، فرصت‌های ۸۰+، بسته‌های تجمیعی، پوشش parcel1، جمعیت ۱۳۹۰→۱۳۹۵، پهنه غالب و برج‌های شاخص — روی هر ردیف بزنید تا دوربین سه‌بعدی به آن محله پرواز کند.</p>
+        </div>
+        <button id="hoods-close" class="icon-btn sm" type="button" aria-label="بستن تحلیل محله‌ها">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="hoods-body" class="modal-body hoods-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================= انتخابگر تور هوایی ======================= -->
+  <div id="tour-picker" class="modal tour-picker" hidden role="dialog" aria-modal="true" aria-labelledby="tour-picker-title">
+    <div class="modal-card tour-picker-card">
+      <div class="modal-head">
+        <div class="hoods-head-txt">
+          <span class="kind-badge sky">تور سینمایی سه‌بعدی</span>
+          <h2 id="tour-picker-title">تور هوایی منطقه ۱</h2>
+        </div>
+        <button id="tour-picker-close" class="icon-btn sm" type="button" aria-label="بستن انتخابگر تور">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="tour-picker-body" class="modal-body tour-picker-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================= کارت تور در حال پخش ======================= -->
+  <section id="tour-card" class="tour-card" hidden aria-live="polite" aria-label="پخش تور هوایی">
+    <div class="tour-top">
+      <span id="tour-progress" class="tour-progress"></span>
+      <span id="tour-tour-name" class="tour-tour-name"></span>
+      <button id="tour-exit-x" class="tour-x" type="button" aria-label="خروج از تور">×</button>
+    </div>
+    <h3 id="tour-title"></h3>
+    <p id="tour-text"></p>
+    <div class="tour-bar"><div id="tour-bar-fill"></div></div>
+    <div class="tour-actions">
+      <button id="tour-prev" class="btn sm" type="button">قبلی</button>
+      <button id="tour-pause" class="btn sm on" type="button">توقف</button>
+      <button id="tour-next" class="btn sm primary" type="button">بعدی</button>
+      <button id="tour-exit" class="btn sm ghost" type="button">خروج</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script src="assets/maplibre-gl.js"></script>
+<script src="scoring.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
