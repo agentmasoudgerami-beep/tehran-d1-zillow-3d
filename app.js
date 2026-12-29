@@ -1,15 +1,17 @@
 /* =====================================================================
-   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۵)
+   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۵.۱)
    MapLibre GL JS + موتور امتیازدهی مشارکت (scoring.js)
    نسخه ۴: فیلتر زمین قابل ساخت (R/M)، بارگذاری مرحله‌ای موازی،
    لیبل نقشه پایه، شیت جمع‌وجور موبایل و لینک‌های اشتراکی
    نسخه ۵: شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) + مخروط ویوی شمالی،
    شاخص سهولت معامله، کارت ارائه PNG، مقایسه کنار هم و رشد محله‌ها
+   نسخه ۵.۱: دید شفاف پلاک در زوم نزدیک (محو نرم بناها)، خیابان‌های پرکنتراست و نام فارسی معابر (DOM)،
+   مرز و گوشه‌های قطعه انتخاب‌شده، کد پلاک GIS (parcel1) و پلاک‌های ثبت‌شده OpenStreetMap
    ===================================================================== */
 (function () {
   'use strict';
 
-  var VER = '5.0';
+  var VER = '5.1';
   var EMPTY_FC = { type: 'FeatureCollection', features: [] };
   var RAW = {};
   window.ZD = { add: function (name, obj) { RAW[name] = obj; } };
@@ -133,6 +135,14 @@
     calcParcel: -1,
     sl: { parcels: [], aggs: [], landmarks: [] },
     sim: null,             // v5: وضعیت شبیه‌ساز ساخت سه‌بعدی
+    autoHide: true,        // v5.1: پنهان‌سازی خودکار بناها در زوم نزدیک (پیش‌فرض روشن)
+    streetsClose: true,    // v5.1: خیابان‌های پرکنتراست + برچسب فارسی معابر
+    showParcelCodes: true, // v5.1: برچسب کد پلاک GIS (parcel1)
+    showOsmPlaques: true,  // v5.1: برچسب پلاک‌های ثبت‌شده OpenStreetMap
+    visOverride: null,     // v5.1: null | 'show' | 'hide' — تغییر دستی کلید شناور
+    bldShown: true,        // v5.1: وضعیت مطلوب نمایش ساختمان‌های سه‌بعدی
+    v51Anim: 0,            // v5.1: توکن انیمیشن محو/ظاهر بناها
+    _v51Close: false, _v51Hud: false,
     pitch: null,           // v5: کارت ارائه
     hoodsMode: 'matrix',   // v5: حالت داشبورد محله‌ها (matrix | growth)
     opps: { hood: '', area: 0, group: 'RM', score: 55, built: 'all', limit: 80, filtered: [] },
@@ -424,14 +434,16 @@
         'lm-points': { type: 'geojson', data: state.lmPtsFC },
         'aggregations': { type: 'geojson', data: state.aggFC || EMPTY_FC },
         'ghost': { type: 'geojson', data: EMPTY_FC },
-        'north-cone': { type: 'geojson', data: EMPTY_FC }
+        'north-cone': { type: 'geojson', data: EMPTY_FC },
+        'sel-parcel': { type: 'geojson', data: EMPTY_FC },
+        'sel-parcel-pts': { type: 'geojson', data: EMPTY_FC }
       },
       layers: [
         { id: 'background', type: 'background', paint: { 'background-color': dark ? '#070c17' : '#e4ebf4' } },
         /* --- نقشه‌های پایه --- */
         { id: 'base-sat', type: 'raster', source: 'base-sat', layout: { visibility: 'visible' } },
-        { id: 'base-sat-roads', type: 'raster', source: 'base-sat-roads', paint: { 'raster-opacity': 0.55 }, layout: { visibility: (state.basemap === 'sat' && state.labels) ? 'visible' : 'none' } },
-        { id: 'base-sat-labels', type: 'raster', source: 'base-sat-labels', paint: { 'raster-opacity': 0.88 }, layout: { visibility: (state.basemap === 'sat' && state.labels) ? 'visible' : 'none' } },
+        { id: 'base-sat-roads', type: 'raster', source: 'base-sat-roads', paint: { 'raster-opacity': state.streetsClose ? ['interpolate', ['linear'], ['zoom'], 15.4, 0.55, 16.8, 0.14] : 0.55 }, layout: { visibility: (state.basemap === 'sat' && state.labels) ? 'visible' : 'none' } },
+        { id: 'base-sat-labels', type: 'raster', source: 'base-sat-labels', paint: { 'raster-opacity': state.streetsClose ? ['interpolate', ['linear'], ['zoom'], 15.4, 0.88, 16.6, 0.26] : 0.88 }, layout: { visibility: (state.basemap === 'sat' && state.labels) ? 'visible' : 'none' } },
         { id: 'base-dark', type: 'raster', source: 'base-dark', layout: { visibility: 'none' } },
         { id: 'base-light', type: 'raster', source: 'base-light', layout: { visibility: 'none' } },
         /* --- پایه برداری آفلاین --- */
@@ -461,6 +473,38 @@
               12.2, ['case', ['boolean', ['feature-state', 'selected'], false], 2.4, ['boolean', ['feature-state', 'hover'], false], 1.6, 0.35],
               15, ['case', ['boolean', ['feature-state', 'selected'], false], 3.2, ['boolean', ['feature-state', 'hover'], false], 2.2, 0.9],
               17.5, ['case', ['boolean', ['feature-state', 'selected'], false], 3.8, ['boolean', ['feature-state', 'hover'], false], 2.6, 1.4]]
+          } },
+        /* --- v5.1: خیابان‌های پرکنتراست زوم نزدیک (روی قطعات، زیر بناها) --- */
+        { id: 'roads-close-casing', type: 'line', source: 'roads', 'source-layer': 'roads', minzoom: 15.8, layout: { visibility: state.streetsClose ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: {
+            'line-color': v51RoadCasingCol(), 'line-opacity': 0.92,
+            'line-width': ['interpolate', ['linear'], ['zoom'],
+              15.8, ['match', ['get', 'c'], 0, 6.6, 1, 5.6, 2, 4.6, 3, 3.8, 4, 2.8, 5, 2.0, 1.5],
+              17.5, ['match', ['get', 'c'], 0, 11.4, 1, 9.8, 2, 8.2, 3, 6.8, 4, 5.6, 5, 3.5, 2.4],
+              18.8, ['match', ['get', 'c'], 0, 15.0, 1, 13.0, 2, 10.8, 3, 8.8, 4, 7.0, 5, 4.5, 3.0]]
+          } },
+        { id: 'roads-close-line', type: 'line', source: 'roads', 'source-layer': 'roads', minzoom: 15.8, layout: { visibility: state.streetsClose ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: {
+            'line-color': v51RoadInnerCol(), 'line-opacity': 1,
+            'line-width': ['interpolate', ['linear'], ['zoom'],
+              15.8, ['match', ['get', 'c'], 0, 4.4, 1, 3.8, 2, 3.0, 3, 2.4, 4, 1.7, 5, 1.0, 0.6],
+              17.5, ['match', ['get', 'c'], 0, 8.8, 1, 7.6, 2, 6.2, 3, 5.0, 4, 3.8, 5, 2.2, 1.3],
+              18.8, ['match', ['get', 'c'], 0, 12.0, 1, 10.4, 2, 8.4, 3, 6.8, 4, 5.2, 5, 3.0, 1.6]]
+          } },
+        /* --- v5.1: برجسته‌سازی مرز و گوشه‌های قطعه انتخاب‌شده --- */
+        { id: 'sel-parcel-fill', type: 'fill', source: 'sel-parcel', paint: { 'fill-color': '#fde047', 'fill-opacity': 0.07 } },
+        { id: 'sel-parcel-glow', type: 'line', source: 'sel-parcel', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: {
+            'line-color': '#fde047', 'line-opacity': 0.5,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 14, 5, 17, 12, 18.5, 16], 'line-blur': 4
+          } },
+        { id: 'sel-parcel-line', type: 'line', source: 'sel-parcel', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: {
+            'line-color': '#fde047', 'line-opacity': 1,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.2, 16.8, 3.6, 17.8, 5.2, 18.8, 6.2]
+          } },
+        { id: 'sel-parcel-inner', type: 'line', source: 'sel-parcel', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: {
+            'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.9, 18.5, 1.6], 'line-dasharray': [1.5, 1.5], 'line-opacity': 0.95
+          } },
+        { id: 'sel-parcel-corners', type: 'circle', source: 'sel-parcel-pts', paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 3, 17.5, 5.2, 18.5, 6.4],
+            'circle-color': '#ffffff', 'circle-stroke-color': '#f59e0b', 'circle-stroke-width': 2
           } },
         /* --- ساختمان‌های سه‌بعدی --- */
         { id: 'buildings-3d', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'buildings', layout: { visibility: (state.tilesReady.buildings && state.layers.buildings) ? 'visible' : 'none' }, paint: {
@@ -794,9 +838,12 @@
 
   function setLayer(key, on) {
     state.layers[key] = on;
-    if (key === 'buildings') setLayoutVis('buildings-3d', on && state.tilesReady.buildings);
+    if (key === 'buildings') v51ApplyBuildings(true);
     if (key === 'towers') { setLayoutVis('towers-3d', on); setLayoutVis('tower-halo', on); document.body.classList.toggle('layer-towers-off', !on); }
-    if (key === 'parcels') { setLayoutVis('parcels-fill', on); setLayoutVis('parcels-line', on); }
+    if (key === 'parcels') {
+      setLayoutVis('parcels-fill', on); setLayoutVis('parcels-line', on);
+      ['sel-parcel-fill', 'sel-parcel-glow', 'sel-parcel-line', 'sel-parcel-inner', 'sel-parcel-corners'].forEach(function (id) { if (map.getLayer(id)) setLayoutVis(id, on); });
+    }
     if (key === 'zoning') { setLayoutVis('zoning-fill', on); setLayoutVis('zoning-line', on); setLayoutVis('zoning-sel', on); }
     if (key === 'parks') { setLayoutVis('parks-fill', on); setLayoutVis('parks-line', on); }
     if (key === 'comm') { setLayoutVis('comm-line', on); setLayoutVis('comm-sel', on); document.body.classList.toggle('layer-comm-off', !on); }
@@ -821,11 +868,14 @@
       if (map.getLayer('off-comm-line')) map.setPaintProperty('off-comm-line', 'line-color', dark ? '#3b4f6e' : '#b6c2d3');
       if (map.getLayer('roads-line')) map.setPaintProperty('roads-line', 'line-color', ['match', ['get', 'c'], 0, dark ? '#cbd5e1' : '#7c8ba1', 1, dark ? '#b6c4d9' : '#8494aa', 2, dark ? '#9fb0c9' : '#8f9eb3', 3, dark ? '#8496b1' : '#9aa8bb', 4, dark ? '#5d6e88' : '#b3bfce', 5, dark ? '#46566e' : '#c5cfdb', dark ? '#3b4a61' : '#cfd7e2']);
       if (map.getLayer('comm-line')) map.setPaintProperty('comm-line', 'line-color', dark ? '#8fa3c0' : '#64748b');
+      if (map.getLayer('roads-close-casing')) map.setPaintProperty('roads-close-casing', 'line-color', v51RoadCasingCol());
+      if (map.getLayer('roads-close-line')) map.setPaintProperty('roads-close-line', 'line-color', v51RoadInnerCol());
       if (map.getLayer('buildings-3d')) map.setPaintProperty('buildings-3d', 'fill-extrusion-color', ['case',
         ['boolean', ['feature-state', 'selected'], false], '#fde047',
         ['boolean', ['feature-state', 'hover'], false], '#f8d57a',
         ['interpolate', ['linear'], ['get', 'h'], 3, dark ? '#3d4c66' : '#7c8ba0', 25, dark ? '#5f7391' : '#93a1b4', 60, dark ? '#93a8c4' : '#b6c2d2', 110, '#d5dfec']]);
       if (map.getLayer('zoning-fill')) map.setPaintProperty('zoning-fill', 'fill-opacity', off ? 0.24 : 0.1);
+      v51ApplyRasterFade();
       if (typeof map.setSky === 'function') map.setSky(SKY[state.theme]);
       map.setLight(LIGHT[state.theme]);
     } catch (e) { console.warn('applyThemeToMap', e); }
@@ -921,6 +971,7 @@
     if (ref) { try { map.setFeatureState(ref, val); } catch (e) { } }
   }
   function clearSelState() {
+    if (V51.selOvl) v51SetSelOverlay(null);
     if (!state.sel) return;
     var s = state.sel;
     if (s.type === 'aggregation') {
@@ -952,7 +1003,9 @@
     clearSelState(); clearBeacon();
     state.sel = { type: 'parcel', id: i };
     setFS('parcel', i, { selected: true });
+    v51SetSelOverlay(i);
     placeBeacon(P.cx[i], P.cy[i], parcelCode(i) + ' · ' + fmt(P.attr.jv[i]));
+    v51OnView();
     state.calcParcel = -1;
     openInspector('parcel', i, opts.from);
     if (opts.fly !== false) flyToParcel(i);
@@ -1150,6 +1203,7 @@
     /* --- سنجه‌های کلیدی --- */
     h += '<div class="sec"><div class="sec-title">سنجه‌های کلیدی قطعه<small>محاسبه ساخت‌یافته (UTM 39N)</small></div><div class="kv-grid">' +
       '<div class="kv"><span>مساحت قطعه</span><b>' + fmt(a.area[i]) + ' <small>م²</small></b></div>' +
+      '<div class="kv"><span>کد پلاک GIS (parcel1)</span><b dir="ltr" class="num" style="font-size:12px">' + code + '</b></div>' +
       '<div class="kv"><span>بر × عمق (تقریبی)</span><b><span dir="ltr">' + fmt(a.width[i]) + ' × ' + fmt(a.depth[i]) + '</span> <small>م</small></b></div>' +
       '<div class="kv"><span>فشردگی هندسه</span><b>' + fmt(a.compact[i]) + '<small>٪</small></b></div>' +
       '<div class="kv"><span>پوشش بنای فعلی</span><b>' + fmt(cov) + '<small>٪</small></b></div>' +
@@ -1207,7 +1261,7 @@
       '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 21s7-5.6 7-11a7 7 0 10-14 0c0 5.4 7 11 7 11zm0-8.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"/></svg>' +
       'گوگل مپس</a>' +
       '<button type="button" class="btn ' + (state.orbit ? 'on' : '') + '" id="btn-orbit-p">چرخش دور قطعه</button></div>' +
-      '<div class="note" style="margin-top:10px">مختصات مرکز قطعه: <span dir="ltr" class="num">' + P.cy[i].toFixed(6) + ', ' + P.cx[i].toFixed(6) + '</span> — پلاک ۱۱ رقمی: <span dir="ltr" class="num">' + code + '</span></div>';
+      '<div class="note" style="margin-top:10px">مختصات مرکز قطعه: <span dir="ltr" class="num">' + P.cy[i].toFixed(6) + ', ' + P.cx[i].toFixed(6) + '</span> — کد پلاک GIS (parcel1) ۱۱ رقمی: <span dir="ltr" class="num">' + code + '</span></div>';
 
     $('insp-kind').textContent = 'قطعه';
     $('insp-kind').className = 'kind-badge gold';
@@ -2234,7 +2288,7 @@
       var jv = a.jv[id], band = ZS.jvBand(jv), rule = CORE.zoningRules[a.zc[id]];
       return '<div class="tip-head"><span class="tip-score" style="background:' + band.color + ';color:#0b1220">' + fmt(jv) + ' / ۱۰۰</span>' +
         '<span class="tip-title" dir="ltr">' + parcelCode(id) + '</span></div>' +
-        '<div class="tip-sub">' + esc(CORE.hoodDict[a.hood[id]]) + ' · پهنه ' + esc(rule.code) + ' · ' + fmt(a.area[id]) + ' م²</div>' +
+        '<div class="tip-sub">کد پلاک GIS (parcel1) · ' + esc(CORE.hoodDict[a.hood[id]]) + ' · پهنه ' + esc(rule.code) + ' · ' + fmt(a.area[id]) + ' م²</div>' +
         '<div class="tip-bs">' + bsChipHtml(id) + '</div>' +
         '<div class="tip-sub">پوشش ' + fmt(a.coverage[id]) + '٪ · بر×عمق <span dir="ltr">' + fmt(a.width[id]) + '×' + fmt(a.depth[id]) + '</span> م · معبر ' + fmt(a.roadDist[id]) + ' م</div>' +
         '<div class="tip-bar"><i style="width:' + jv + '%"></i></div>';
@@ -2304,15 +2358,16 @@
     });
     map.on('move', updateCompass);
     map.on('zoom', onZoomUi);
-    map.on('zoomend', function () { onZoomUi(); scheduleLabelLayout(); });
+    map.on('zoomend', function () { onZoomUi(); scheduleLabelLayout(); v51ScheduleOverlay(); });
     map.on('moveend', function () { scheduleLabelLayout(); });
-    map.on('idle', function () { scheduleLabelLayout(); tryUpgradeSimPolygon(); });
+    map.on('idle', function () { scheduleLabelLayout(); tryUpgradeSimPolygon(); v51UpgradeSelOverlay(); v51ScheduleOverlay(); });
     map.on('click', function (e) { if (state.drawer === 'opps') renderOpps(true); });
   }
   var lastZoomClass = '';
   function onZoomUi() {
     if (!map) return;
     var z = map.getZoom();
+    v51OnView(z);
     var cls = (z >= 13.2 ? 'L' : '') + (z >= 15.0 ? 'A' : '') + (z >= 13.4 ? 'R' : '');
     if (cls === lastZoomClass) return;
     lastZoomClass = cls;
@@ -2350,14 +2405,8 @@
       el.addEventListener('click', function (ev) { ev.stopPropagation(); selectCommunity(ci, { fly: true }); });
       new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lon, lat]).addTo(map);
     });
-    // برچسب معابر اصلی (فقط کلاس ۰ و ۱: بزرگراه/اصلی)
-    CORE.roadIndex.forEach(function (r) {
-      if (r[4] > 1) return;
-      var el = document.createElement('div');
-      el.className = 'road-label';
-      el.textContent = r[0];
-      new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([r[2], r[1]]).addTo(map);
-    });
+    // v5.1: برچسب معابر (کلاس ۰ تا ۶ از roads_1402) به موتور برچسب DOM بخش ۱۷.۹ منتقل شد
+    // تا نام خیابان‌ها و کوچه‌ها در زوم نزدیک با شکل‌دهی صحیح فارسی و مدیریت تداخل نمایش داده شود.
     scheduleLabelLayout();
   }
 
@@ -2411,7 +2460,7 @@
     h += '<h3>۷‑ب) نسخه ۴ — زمین قابل ساخت (R/M)، لینک مستقیم و سرعت</h3><ul>' +
       '<li><b>فیلتر «فقط قابل ساخت (R/M)» (پیش‌فرض روشن):</b> قطعات پهنه‌های سکونت (R) و مختلط (M) «قابل ساخت» در نظر گرفته می‌شوند؛ قطعات پهنه‌های حفاظت سبز و باز (G — باغ‌ها، پارک‌ها، باغ‌های سفارت‌خانه‌ها) و فعالیت و خدمات (S — مراکز تجاری/اداری/خدماتی) روی نقشه محو (کم‌رنگ) و از شمارش فیلترها خارج می‌شوند؛ توجه کنید پهنه‌های S برای پروژه‌های تجاری ممکن است قابلیت ساخت داشته باشند و با خاموش‌کردن کلید R/M دوباره دیده می‌شوند. شمارش دقیق: از ' + fmt(P ? P.rmCounts.all[0] : 0) + ' قطعه فاقد بنا، ' + fmt(P ? P.rmCounts.rm[0] : 0) + ' قطعه قابل ساخت R/M و ' + fmt(P ? (P.rmCounts.all[0] - P.rmCounts.rm[0]) : 0) + ' قطعه غیر R/M (G: ' + fmt(P ? P.zgCounts.land[3] : 0) + ' · S: ' + fmt(P ? P.zgCounts.land[2] : 0) + ') است. در کل ' + fmt(P ? P.rmCounts.rmTotal : 0) + ' قطعه R/M در برابر ' + fmt(P ? P.rmCounts.nonRm : 0) + ' قطعه غیر R/M وجود دارد. توجه: «قابل ساخت» صرفاً بر پایه گروه پهنه است؛ حتی درون R/M نیز ۱۳۱ قطعه با کاربری فضای سبز و ۲۵۶ قطعه تأسیسات (عمدتاً کوچک) وجود دارد؛ «فاقد بنا ≠ زمین بایر» و کاربرد فعلی قطعه (کاربری) باید در بازدید/استعلام بررسی شود.</li>' +
       '<li><b>لینک مستقیم (Deep Link):</b> پارامترهای نشانی قابل اشتراک‌گذاری هستند: <bdi dir="ltr">?mode=jv|zoning|area|built</bdi>، <bdi dir="ltr">?bf=all|land|low|built|dense</bdi>، <bdi dir="ltr">?rm=1|0</bdi>، <bdi dir="ltr">?parcel=&lt;کد ۱۱ رقمی&gt;</bdi>، <bdi dir="ltr">?agg=AGG-001</bdi>، <bdi dir="ltr">?tower=&lt;شماره برج&gt;</bdi> و <bdi dir="ltr">?hood=&lt;نام محله&gt;</bdi>. دکمه «کپی لینک» در سربرگ بازرس قطعه، بسته تجمیعی و برج شاخص همین نشانی را کپی می‌کند و با بازکردن آن، نقشه مستقیم روی همان عارضه با همان حالت رنگ‌آمیزی و فیلترها می‌نشیند.</li>' +
-      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=5.0</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
+      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=5.1</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
       '<li><b>لیبل نقشه پایه:</b> در دکمه «لیبل نقشه پایه» می‌توان نام معابر/عارضه‌های Esri را خاموش کرد؛ در حالت «وضعیت ساخت» این لیبل‌ها به‌صورت خودکار خاموش می‌شوند تا رنگ قطعات و برج‌های ما واضح بماند.</li>' +
       '<li><b>شیت موبایل:</b> کشوی «کنترل نقشه» در موبایل به‌صورت پیش‌فرض حدود نصف صفحه است تا نقشه سه‌بعدی پشت آن قابل دیدن بماند؛ با دستگیره بالای شیت می‌توان آن را کشید/باز کرد (کشیدن به پایین = بستن، به بالا = باز کردن کامل).</li></ul>';
     h += '<h3>۷‑ج) نسخه ۵ — شبیه‌ساز ساخت، شاخص سهولت معامله، کارت ارائه، مقایسه و رشد محله‌ها</h3><ul>' +
@@ -2421,6 +2470,11 @@
       '<li><b>کارت ارائه گرافیکی (PNG ۱۰۸۰×۱۳۵۰):</b> در بازرس قطعه و بسته تجمیعی دکمه «کارت ارائه» یک پوستر ۴:۵ آماده واتس‌اپ/تلگرام/اینستاگرام روی canvas مرورگر می‌سازد: پلان برداری محدوده، مساحت، پهنه ۱۴۰۰، جبهه/بر×عمق، وضعیت ساخت، تعداد مالک احتمالی، امتیاز مشارکت، شاخص سهولت معامله، طبقات و زیربنای برآوردی (هم‌گام با شبیه‌ساز در صورت فعال بودن)، سهم پیشنهادی مالک/سازنده (هم‌گام با ماشین‌حساب) و لینک مستقیم. خط مشاور (نام و شماره) اختیاری است و فقط در حافظه همین دستگاه ذخیره می‌شود؛ اگر خالی باشد هیچ نام یا شماره‌ای روی کارت چاپ نمی‌شود. کل ساخت تصویر محلی است.</li>' +
       '<li><b>مقایسه کنار هم (سبد بررسی):</b> می‌توان قطعه‌ها و بسته‌های تجمیعی را هم‌زمان در سبد گذاشت و تا ۳ مورد را در جدول ردیف‌به‌ردیف مقایسه کرد: مساحت، بر/جبهه، کد پهنه ۱۴۰۰، امتیاز مشارکت، وضعیت ساخت، تعداد مالک احتمالی، زیربنای برآوردی و شاخص سهولت معامله — برترین مقدار هر ردیف با هایلایت زمردی و نشان ستاره مشخص می‌شود (اگر همه مقادیر مساوی باشند برنده‌ای نمایش داده نمی‌شود).</li>' +
       '<li><b>رشد و تحول محله‌ها (۱۳۹۰→۱۳۹۵):</b> در داشبورد «تحلیل محله‌ها» تب دوم نمودار رتبه‌بندی درصد رشد جمعیت ۲۵ محله را از داده واقعی سرشماری ۱۳۹۰ و ۱۳۹۵ (لایه communities) نشان می‌دهد. هیچ عدد یا پیش‌بینی پس از ۱۳۹۵ وجود ندارد و ستون «پهنه غالب» فقط ترکیب غالب پهنه‌بندی ۱۴۰۰ فعلی است، نه ادعای تغییر پهنه در بازه.</li></ul>';
+    h += '<h3>۷‑د) نسخه ۵.۱ — دید شفاف پلاک، خیابان‌های واضح و پلاک‌های واقعی</h3><ul>' +
+      '<li><b>دید خودکار پلاک:</b> با فعال بودن «دید خودکار پلاک در زوم نزدیک» (پیش‌فرض)، در زوم ≥ ۱۷٫۲ یا وقتی یک قطعه انتخاب و دوربین روی آن متمرکز است (زوم ≥ ۱۶؛ دسکتاپ ۱۶٫۸ / موبایل ۱۶٫۲) ساختمان‌های سه‌بعدی لایه ۱۴۰۲ به‌نرمی محو می‌شوند تا پلاک و معبر دیده شود. کلید شناور «ساختمان ۳بعدی / دید زمین» کنار کنترل‌های دوربین امکان تغییر دستی در هر زوم را می‌دهد؛ این تغییر دستی تا وقتی نتیجهٔ خودکار با آن هم‌راستا شود پابرجاست. در شبیه‌ساز ساخت (نمای «بعد») حجم پیشنهادی و زمینه دیده می‌شوند و فقط بناهای داخل محدوده طبق رفتار نسخه ۵ پنهان می‌مانند.</li>' +
+      '<li><b>خیابان‌های پرکنتراست و نام فارسی معابر:</b> از زوم ≥ ۱۵٫۸ خطوط معابر لایه roads_1402 (۷٬۸۱۷ قطعه) با حاشیه تیره و خط روشن ضخیم‌تر روی قطعات ترسیم می‌شود (شدت با زوم زیاد می‌شود) و نام معابر از همان لایه با برچسب‌های HTML/DOM (شکل‌دهی صحیح فارسی، مدیریت تداخل با اولویت کلاس معبر) نمایش داده می‌شود — ۲٬۱۶۶ نام و ۴٬۵۲۴ نقطه برچسب. مرز قطعه انتخاب‌شده با هاله طلایی، خط سفید خط‌چین و نقطه‌های گوشه برجسته می‌شود.</li>' +
+      '<li><b>کد پلاک GIS (parcel1):</b> کد ۱۱ رقمی واقعی قطعه از ترکیب linkidb (۸ رقم) و lpSuffix (۳ رقم) لایه parcel1 — نه شماره درب شهرداری. در زوم ≥ ۱۷٫۶ هفت رقم آخر (که در هر ۳۴٬۹۱۵ قطعه یکتاست) روی قطعات و کد کامل ۱۱ رقمی روی قطعه انتخاب‌شده و در بازرس/راهنمای شناور نمایش داده می‌شود.</li>' +
+      '<li><b>پلاک‌های ثبت‌شده OpenStreetMap:</b> فقط ' + (V51.osm ? fmt(V51.osm.n) : '۵۶۵') + ' نقطه واقعی ثبت‌شده با برچسب addr:housenumber در منطقه ۱ (از ' + (V51.osm ? fmt(V51.osm.num) : '۵۲۷') + ' شماره عددی که پس از یکی‌کردن نشان‌های تکراریِ یک پلاک (همان شماره در فاصله کمتر از ۳۰ متر) ' + (V51.osmView ? fmt(V51.osmView) : '۴۷۵') + ' نشان یکتا می‌شود؛ بقیه متن غیرعددی مانند نام مجتمع یا پلاک با متن ترکیبی است). هیچ شماره‌ای برای سایر قطعات ساخته، درون‌یابی یا حدس زده نمی‌شود. بانک کامل پلاک‌های درب شهرداری عمومی نیست و این لایه تنها نقاط ثبت‌شده در OSM را از زوم ≥ ۱۶٫۲ نشان می‌دهد؛ با کلیک روی هر نشان نام معبر ثبت‌شده، مختصات و شناسه OSM دیده می‌شود.</li></ul>';
     h += '<h3>۸) مجوزها و اعتبارها</h3><ul>' +
       '<li>MapLibre GL JS v4.7.1 — مجوز BSD-3-Clause · فونت Vazirmatn — مجوز SIL OFL 1.1</li>' +
       '<li>تصاویر ماهواره‌ای و نقشه‌های پایه: © Esri, Maxar, Earthstar Geographics, HERE, Garmin, © OpenStreetMap contributors</li>' +
@@ -2899,6 +2953,7 @@
       else if (e.key === '2' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { set3D(false); }
     });
     wirePitch();
+    v51WireUi();
   }
 
   /* ------------------------------------------------------------------ *
@@ -3246,6 +3301,7 @@
       if (map && map.getSource('ghost')) map.getSource('ghost').setData(EMPTY_FC);
       if (map && map.getSource('north-cone')) map.getSource('north-cone').setData(EMPTY_FC);
     } catch (e) { }
+    v51ApplyBuildings(true);
   }
   function simSectionHtml() {
     var s = state.sim; if (!s) return '';
@@ -3464,6 +3520,8 @@
         map.easeTo({ center: [s.center[0], s.center[1]], zoom: Math.max(map.getZoom(), 18.0), pitch: 58, bearing: map.getBearing() + 14, padding: viewPadding(), duration: 950, essential: true });
       } catch (e) { }
     }
+    state.visOverride = null;
+    v51ApplyBuildings(true);
     syncGhostBuildingFilter();
     renderSimPanel();
   }
@@ -3908,6 +3966,482 @@
   }
 
 
+
+  /* ------------------------------------------------------------------ *
+   * 17.9) v5.1 — دید شفاف پلاک: پنهان‌شدن نرم بناها در زوم نزدیک،
+   *       خیابان‌های پرکنتراست، برچسب فارسی معابر، کد پلاک GIS (parcel1)
+   *       و پلاک‌های واقعی ثبت‌شده در OpenStreetMap (بدون هیچ شماره ساختگی)
+   * ------------------------------------------------------------------ */
+  var V51 = {
+    autoZoom: 17.2,     // آستانه عمومی پنهان‌شدن بناها
+    selZoom: 16.0,      // آستانه وقتی یک قطعه انتخاب/فوکوس شده (flyToParcel موبایل ۱۶٫۲ / دسکتاپ ۱۶٫۸)
+    streetsZoom: 15.8,  // آستانه خیابان‌های پررنگ و برچسب معابر
+    codeZoom: 17.6,     // آستانه برچسب کد پلاک GIS برای همه قطعات
+    osmZoom: 16.2,      // آستانه برچسب پلاک‌های ثبت‌شده OSM
+    bldOp: 0.88,
+    rl: null,           // roadLabels {names, a:[[ni, lon5, lat5, cls, len], ...]}
+    osm: null,          // osmPlaques {n, num, r:[[hn, street, lat, lon, id, isNum], ...]}
+    osmLive: null,      // ایندکس رکوردهای با شماره عددی
+    rlPool: {}, pcPool: {}, osmPool: {},
+    selEl: null, selOvl: null, pcOrder: null,
+    updRaf: 0, updTimer: 0, lastUpd: 0,
+    txtCache: {}, mctx: null, lastPop: -1
+  };
+
+  function v51Fa(s) {
+    return String(s == null ? '' : s).replace(/\d/g, function (d) { return FA_DIGITS[+d]; });
+  }
+  function v51RoadCasingCol() { return state.theme === 'dark' ? 'rgba(3,8,18,0.94)' : 'rgba(28,40,58,0.84)'; }
+  function v51RoadInnerCol() {
+    return ['match', ['get', 'c'], 0, '#ffffff', 1, '#eef4ff', 2, '#e0ecff', 3, '#d7e2f0', 4, '#cfdae8', 5, '#a9b8cc', '#9fb0c4'];
+  }
+
+  /* ---- 17.9.1 بناهای سه‌بعدی: پنهان‌سازی خودکار + کلید دستی ---- */
+  function v51AutoHidden() {
+    if (!state.autoHide) return false;
+    if (state.tour) return false;
+    if (state.sim && state.sim.on) return false;   // در شبیه‌ساز، حجم پیشنهادی و زمینه دیده شود
+    var z = map ? map.getZoom() : 0;
+    if (z >= V51.autoZoom) return true;
+    if (state.sel && state.sel.type === 'parcel' && z >= V51.selZoom) return true;
+    return false;
+  }
+  function v51ReconcileOverride() {
+    var ov = state.visOverride;
+    if (!ov) return;
+    var auto = v51AutoHidden();
+    if ((ov === 'show' && !auto) || (ov === 'hide' && auto)) state.visOverride = null;
+  }
+  function v51WantBuildings() {
+    if (!state.layers.buildings) return false;
+    if (state.visOverride === 'show') return true;
+    if (state.visOverride === 'hide') return false;
+    return !v51AutoHidden();
+  }
+  function v51FadeBuildings(show, animate) {
+    if (!map || !map.getLayer('buildings-3d')) return;
+    var tok = ++state.v51Anim;
+    var target = show ? 0.88 : 0;
+    function done() {
+      setLayoutVis('buildings-3d', show);
+      V51.bldOp = target;
+      try { map.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', target); } catch (e) { }
+    }
+    if (!animate) { done(); return; }
+    if (show) setLayoutVis('buildings-3d', true);
+    var start = V51.bldOp;
+    if (Math.abs(start - target) < 0.01) { done(); return; }
+    var t0 = performance.now(), dur = show ? 260 : 190, fin = false;
+    function finish() { if (fin) return; fin = true; clearTimeout(tm); done(); }
+    function step(now) {
+      if (tok !== state.v51Anim || fin) return;
+      var k = Math.max(0, Math.min(1, (now - t0) / dur));
+      V51.bldOp = Math.max(0, Math.min(0.88, start + (target - start) * k));
+      try { map.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', Math.round(V51.bldOp * 100) / 100); } catch (e) { }
+      if (k < 1) requestAnimationFrame(step); else finish();
+    }
+    var tm = setTimeout(function () { if (tok === state.v51Anim) finish(); }, dur + 100);
+    requestAnimationFrame(step);
+  }
+  function v51ApplyBuildings(animate) {
+    if (!map) return;
+    v51ReconcileOverride();
+    var show = v51WantBuildings();
+    var prev = state.bldShown;
+    state.bldShown = show;
+    if (state.tilesReady.buildings) v51FadeBuildings(show, !!animate && prev !== show);
+    else if (map.getLayer('buildings-3d')) setLayoutVis('buildings-3d', false);
+    document.body.classList.toggle('bld-hidden', !show);
+    v51SyncControls();
+    v51ScheduleOverlay();
+  }
+  function v51SetAutoHide(on) {
+    state.autoHide = !!on;
+    state.visOverride = null;
+    v51ApplyBuildings(true);
+  }
+  function v51ToggleBldPill() {
+    var vis = !!state.bldShown;
+    if (vis) {
+      state.visOverride = 'hide';
+    } else {
+      if (!state.layers.buildings) {
+        state.layers.buildings = true;
+        var cb = document.querySelector('input[data-layer="buildings"]'); if (cb) cb.checked = true;
+      }
+      state.visOverride = 'show';
+    }
+    v51ReconcileOverride();
+    v51ApplyBuildings(true);
+  }
+  function v51SetStreetsClose(on) {
+    state.streetsClose = !!on;
+    ['roads-close-casing', 'roads-close-line'].forEach(function (id) { if (map && map.getLayer(id)) setLayoutVis(id, state.streetsClose); });
+    v51ApplyRasterFade();
+    v51SyncControls();
+    v51ScheduleOverlay();
+  }
+  function v51ApplyRasterFade() {
+    if (!map || !map.isStyleLoaded()) return;
+    try {
+      var on = state.streetsClose;
+      if (map.getLayer('base-sat-roads')) map.setPaintProperty('base-sat-roads', 'raster-opacity', on ? ['interpolate', ['linear'], ['zoom'], 15.4, 0.55, 16.8, 0.14] : 0.55);
+      if (map.getLayer('base-sat-labels')) map.setPaintProperty('base-sat-labels', 'raster-opacity', on ? ['interpolate', ['linear'], ['zoom'], 15.4, 0.88, 16.6, 0.26] : 0.88);
+    } catch (e) { }
+  }
+  function v51SetShowCodes(on) {
+    state.showParcelCodes = !!on;
+    v51SyncControls(); v51ForceOverlay();
+  }
+  function v51SetShowOsm(on) {
+    state.showOsmPlaques = !!on;
+    if (!on) v51ClosePop();
+    v51SyncControls(); v51ForceOverlay();
+  }
+  function v51SyncControls() {
+    var show = !!state.bldShown;
+    var pill = $('btn-bld-pill');
+    if (pill) {
+      pill.classList.toggle('on', show);
+      pill.setAttribute('aria-pressed', show ? 'true' : 'false');
+      var lb = $('btn-bld-pill-lbl'); if (lb) { var lt = show ? 'ساختمان ۳بعدی' : 'دید زمین'; if (lb.textContent !== lt) lb.textContent = lt; }
+      pill.title = show ? 'پنهان‌کردن ساختمان‌های سه‌بعدی برای دیدن پلاک و خیابان‌ها' : 'نمایش ساختمان‌های سه‌بعدی';
+    }
+    var hb = $('hud-bld'); if (hb) { hb.classList.toggle('on', show); var ht = show ? 'ساختمان ۳بعدی' : 'دید زمین'; if (hb.textContent !== ht) hb.textContent = ht; }
+    var hc = $('hud-codes'); if (hc) hc.classList.toggle('on', !!state.showParcelCodes);
+    var ho = $('hud-osm'); if (ho) ho.classList.toggle('on', !!state.showOsmPlaques);
+    var c1 = $('tgl-autohide'); if (c1 && c1.checked !== !!state.autoHide) c1.checked = !!state.autoHide;
+    var c2 = $('tgl-streets'); if (c2 && c2.checked !== !!state.streetsClose) c2.checked = !!state.streetsClose;
+    var c3 = $('tgl-parcelcodes'); if (c3 && c3.checked !== !!state.showParcelCodes) c3.checked = !!state.showParcelCodes;
+    var c4 = $('tgl-osmplaques'); if (c4 && c4.checked !== !!state.showOsmPlaques) c4.checked = !!state.showOsmPlaques;
+  }
+  function v51OnView(z) {
+    if (!map) return;
+    if (z == null) z = map.getZoom();
+    if (state.visOverride) v51ReconcileOverride();
+    var want = v51WantBuildings();
+    if (want !== state.bldShown) v51ApplyBuildings(true);
+    var close = z >= V51.streetsZoom;
+    if (close !== state._v51Close) {
+      state._v51Close = close;
+      document.body.classList.toggle('v51-close', close);
+      v51SyncControls();
+    }
+    var hudOn = close || !!(state.sel && state.sel.type === 'parcel' && z >= V51.selZoom);
+    if (hudOn !== state._v51Hud) {
+      state._v51Hud = hudOn;
+      var hud = $('zoom-hud'); if (hud) hud.hidden = !hudOn;
+      document.body.classList.toggle('v51-hud', hudOn);
+    }
+    if (hudOn) {
+      var hz = $('hud-z');
+      if (hz) { var t = 'زوم ' + v51Fa(z.toFixed(1).replace('.', '٫')); if (hz.textContent !== t) hz.textContent = t; }
+    }
+    v51ScheduleOverlay();
+  }
+
+  /* ---- 17.9.2 داده‌ها و رمزگشایی ---- */
+  function v51DecodeRoadLabels() {
+    var r = RAW.roadLabels; if (!r || !r.names || !r.a) return;
+    V51.rl = { names: r.names, a: r.a };
+  }
+  function v51DecodeOsm() {
+    var r = RAW.osmPlaques; if (!r || !r.r) return;
+    V51.osm = { n: r.n || r.r.length, num: r.num || 0, r: r.r };
+    var live = [], kept = [];
+    for (var i = 0; i < r.r.length; i++) {
+      var rec = r.r[i]; if (!rec[5]) continue;
+      var dup = false;
+      for (var k = 0; k < kept.length; k++) {
+        var kr = r.r[kept[k]];
+        if (kr[0] === rec[0]) {
+          var dx = (rec[3] - kr[3]) * 111320 * Math.cos(35.8 * Math.PI / 180), dy = (rec[2] - kr[2]) * 110540;
+          if (Math.sqrt(dx * dx + dy * dy) < 30) { dup = true; break; }
+        }
+      }
+      if (!dup) { kept.push(i); live.push(i); }
+    }
+    V51.osmLive = live;
+    V51.osmView = live.length;
+    var c = $('cnt-osm-plq'); if (c) c.textContent = fmt(V51.osmView) + ' نشان یکتا';
+  }
+  function v51PcOrder() {
+    if (V51.pcOrder || !P) return V51.pcOrder;
+    var arr = new Array(P.n), i;
+    for (i = 0; i < P.n; i++) arr[i] = i;
+    var ar = P.attr.area;
+    arr.sort(function (a, b) { return ar[b] - ar[a]; });
+    V51.pcOrder = arr;
+    return arr;
+  }
+
+  /* ---- 17.9.3 مرز و گوشه‌های قطعه انتخاب‌شده ---- */
+  function v51SetSelOverlay(i) {
+    if (!map) return;
+    var srcA = map.getSource('sel-parcel'), srcB = map.getSource('sel-parcel-pts');
+    if (!srcA) return;
+    if (i == null || i < 0 || !P || i >= P.n) {
+      V51.selOvl = null;
+      try { srcA.setData(EMPTY_FC); if (srcB) srcB.setData(EMPTY_FC); } catch (e) { }
+      return;
+    }
+    var gx = getParcelPolygonEx(i);
+    var ring = polyOuter(gx.geom);
+    var tries = (V51.selOvl && V51.selOvl.i === i) ? (V51.selOvl.tries || 0) + 1 : 1;
+    V51.selOvl = { i: i, exact: !!gx.exact, tries: tries, verts: ring ? ring.length : 0 };
+    try {
+      srcA.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: gx.geom }] });
+      var pts = [];
+      if (ring) {
+        var rr = ring.slice();
+        if (rr.length > 1 && rr[0][0] === rr[rr.length - 1][0] && rr[0][1] === rr[rr.length - 1][1]) rr.pop();
+        for (var k = 0; k < rr.length; k++) pts.push({ type: 'Feature', properties: { k: k }, geometry: { type: 'Point', coordinates: rr[k] } });
+      }
+      if (srcB) srcB.setData({ type: 'FeatureCollection', features: pts });
+    } catch (e) { }
+  }
+  function v51UpgradeSelOverlay() {
+    if (!map || !state.sel || state.sel.type !== 'parcel') return;
+    var i = state.sel.id, cur = V51.selOvl;
+    if (cur && cur.i === i && cur.exact) return;
+    if (cur && cur.i === i && cur.tries >= 5) return;
+    v51SetSelOverlay(i);
+  }
+
+  /* ---- 17.9.4 موتور برچسب DOM (جلوگیری از تداخل + شکل صحیح فارسی) ---- */
+  function v51Measure(txt, cls) {
+    var key = cls + '|' + txt;
+    var c = V51.txtCache[key]; if (c != null) return c;
+    if (!V51.mctx) { var cv = document.createElement('canvas'); V51.mctx = cv.getContext('2d'); }
+    var font = cls === 'rl0' ? '800 12px Vazirmatn, Tahoma, sans-serif'
+      : (cls === 'rl2' ? '700 11px Vazirmatn, Tahoma, sans-serif'
+        : (cls === 'rl4' ? '600 10px Vazirmatn, Tahoma, sans-serif'
+          : (cls === 'pcs' ? '800 11.5px Vazirmatn, Tahoma, sans-serif'
+            : (cls === 'pc' ? '800 10.5px Vazirmatn, Tahoma, sans-serif' : '800 10.5px Vazirmatn, Tahoma, sans-serif'))));
+    V51.mctx.font = font;
+    c = Math.ceil(V51.mctx.measureText(txt).width) + (cls === 'rl0' ? 22 : (cls === 'pcs' ? 26 : (cls === 'pc' ? 16 : 17)));
+    V51.txtCache[key] = c;
+    return c;
+  }
+  function v51ScheduleOverlay() {
+    if (!map) return;
+    if (V51.updRaf) return;
+    var now = performance.now();
+    if (map.isMoving() && now - V51.lastUpd < 100) {
+      if (V51.updTimer) return;
+      V51.updTimer = setTimeout(function () { V51.updTimer = 0; v51ScheduleOverlay(); }, 100);
+      return;
+    }
+    V51.updRaf = requestAnimationFrame(function () {
+      V51.updRaf = 0; V51.lastUpd = performance.now();
+      try { v51UpdateOverlay(); } catch (e) { console.warn('v51 overlay', e); }
+    });
+  }
+  function v51ForceOverlay() {
+    if (V51.updRaf) { try { cancelAnimationFrame(V51.updRaf); } catch (e) { } V51.updRaf = 0; }
+    if (V51.updTimer) { clearTimeout(V51.updTimer); V51.updTimer = 0; }
+    V51.lastUpd = performance.now();
+    try { v51UpdateOverlay(); } catch (e) { console.warn('v51 overlay', e); }
+  }
+  function v51Reconcile(pool, list, make) {
+    var layerEl = $('lbl-layer'); if (!layerEl) return;
+    var seen = {}, k;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i], el = pool[it.k];
+      if (!el) {
+        el = make(it);
+        el.style.left = '-9999px'; el.style.top = '-9999px';
+        layerEl.appendChild(el); pool[it.k] = el;
+      }
+      if (el.style.display === 'none') el.style.display = '';
+      el.style.left = Math.round(it.x) + 'px'; el.style.top = Math.round(it.y) + 'px';
+      el._miss = 0; seen[it.k] = 1;
+    }
+    for (k in pool) {
+      if (seen[k]) continue;
+      var e = pool[k];
+      if (e.style.display !== 'none') e.style.display = 'none';
+      e._miss = (e._miss || 0) + 1;
+      if (e._miss > 70) { if (e.parentNode) e.parentNode.removeChild(e); delete pool[k]; }
+    }
+  }
+  function v51UpdateOverlay() {
+    if (!map || !map.getCanvas || !map.getCanvas()) return;
+    var layerEl = $('lbl-layer'); if (!layerEl) return;
+    var z = map.getZoom();
+    var W = window.innerWidth, H = window.innerHeight;
+    var b = map.getBounds();
+    var w = b.getWest(), e = b.getEast(), s = b.getSouth(), n = b.getNorth();
+    var M = 80;
+    var acc = [];
+    function accept(x, y, wd, ht) {
+      var r = { l: x - wd / 2 - 4, r: x + wd / 2 + 4, t: y - ht / 2 - 3, b: y + ht / 2 + 3 };
+      for (var k = 0; k < acc.length; k++) { var q = acc[k]; if (r.l < q.r && r.r > q.l && r.t < q.b && r.b > q.t) return false; }
+      acc.push(r); return true;
+    }
+    var mob = isMobile();
+    var maxRl = mob ? 20 : 42, maxPc = mob ? 9 : 18, maxOsm = mob ? 12 : 30;
+    var rlList = [], pcList = [], osmList = [], selList = [];
+
+    /* ۱) کد کامل قطعه انتخاب‌شده (همیشه وقتی انتخاب شده و روی صفحه است) */
+    if (state.showParcelCodes && state.sel && state.sel.type === 'parcel' && P) {
+      var si = state.sel.id;
+      if (si >= 0 && si < P.n && P.cx[si] >= w && P.cx[si] <= e && P.cy[si] >= s && P.cy[si] <= n) {
+        var sp = map.project([P.cx[si], P.cy[si]]);
+        if (sp.x > -50 && sp.x < W + 50 && sp.y > -50 && sp.y < H + 50) {
+          var sTxt = 'کد پلاک GIS: ' + v51Fa(parcelCode(si));
+          var sW = v51Measure(sTxt, 'pcs');
+          var sx = clamp(sp.x, Math.min(130, W / 2), W - Math.min(130, W / 2));
+          var sy = clamp(sp.y + 34, 70, H - 70);
+          accept(sx, sy, sW, 23);
+          selList.push({ k: 'sel', x: sx, y: sy, t: sTxt });
+        }
+      }
+    }
+
+    /* ۲) کد کوتاه پلاک GIS (parcel1) — ۷ رقم آخر که در کل ۳۴٬۹۱۵ قطعه یکتاست */
+    if (state.showParcelCodes && P && z >= V51.codeZoom) {
+      var order = v51PcOrder() || [];
+      var areaArr = P.attr.area;
+      for (var oi = 0; oi < order.length && pcList.length < maxPc; oi++) {
+        var pi = order[oi];
+        if (state.sel && state.sel.type === 'parcel' && state.sel.id === pi) continue;
+        var px0 = P.cx[pi], py0 = P.cy[pi];
+        if (px0 < w || px0 > e || py0 < s || py0 > n) continue;
+        var pp = map.project([px0, py0]);
+        if (pp.x < -M || pp.x > W + M || pp.y < -M || pp.y > H + M) continue;
+        var code = parcelCode(pi);
+        var txt = v51Fa(code.slice(4));
+        var wd = v51Measure(txt, 'pc');
+        if (!accept(pp.x, pp.y, wd, 19)) continue;
+        pcList.push({ k: 'pc' + pi, i: pi, x: pp.x, y: pp.y, t: txt, full: code });
+      }
+    }
+
+    /* ۳) پلاک‌های واقعی ثبت‌شده OSM — فقط شماره‌های عددی */
+    if (state.showOsmPlaques && V51.osm && V51.osmLive && z >= V51.osmZoom) {
+      var live = V51.osmLive, recs = V51.osm.r;
+      for (var li = 0; li < live.length && osmList.length < maxOsm; li++) {
+        var idx = live[li], rr = recs[idx];
+        var lat = rr[2], lon = rr[3];
+        if (lon < w || lon > e || lat < s || lat > n) continue;
+        var op = map.project([lon, lat]);
+        if (op.x < -M || op.x > W + M || op.y < -M || op.y > H + M) continue;
+        var ot = 'پ ' + rr[0];
+        var ow = v51Measure(ot, 'osm');
+        if (!accept(op.x, op.y, ow, 19)) continue;
+        osmList.push({ k: 'o' + idx, i: idx, x: op.x, y: op.y, t: ot });
+      }
+    }
+
+    /* ۴) نام فارسی معابر از لایه ۱۴۰۲ (DOM؛ شکل‌دهی فارسی در مرورگر صحیح است) */
+    if (state.streetsClose && V51.rl && z >= V51.streetsZoom) {
+      var maxCls = z >= 16.6 ? 6 : 3;
+      var arr = V51.rl.a, names = V51.rl.names;
+      var rc = [];
+      for (var ri = 0; ri < arr.length; ri++) {
+        var a = arr[ri];
+        if (a[3] > maxCls) continue;
+        var lon2 = a[1] / 1e5, lat2 = a[2] / 1e5;
+        if (lon2 < w || lon2 > e || lat2 < s || lat2 > n) continue;
+        rc.push(ri);
+      }
+      rc.sort(function (ia, ib) { var a = arr[ia], b = arr[ib]; return (a[3] - b[3]) || (b[4] - a[4]); });
+      for (var rk = 0; rk < rc.length && rlList.length < maxRl; rk++) {
+        var ai = rc[rk], ar = arr[ai];
+        var nm = names[ar[0]]; if (!nm) continue;
+        var rp = map.project([ar[1] / 1e5, ar[2] / 1e5]);
+        if (rp.x < -M || rp.x > W + M || rp.y < -M || rp.y > H + M) continue;
+        var kcls = ar[3] <= 1 ? 'rl0' : (ar[3] <= 3 ? 'rl2' : 'rl4');
+        var rw = v51Measure(nm, kcls);
+        if (!accept(rp.x, rp.y, rw, kcls === 'rl0' ? 22 : (kcls === 'rl2' ? 20 : 18))) continue;
+        rlList.push({ k: 'r' + ai, x: rp.x, y: rp.y, t: nm, c: kcls });
+      }
+    }
+
+    v51Reconcile(V51.rlPool, rlList, function (it) {
+      var el = document.createElement('div'); el.className = 'rl ' + it.c; el.textContent = it.t; el.setAttribute('dir', 'rtl'); return el;
+    });
+    v51Reconcile(V51.pcPool, pcList, function (it) {
+      var el = document.createElement('div'); el.className = 'pc'; el.textContent = it.t; el.title = 'کد پلاک GIS (parcel1) — کد کامل: ' + it.full; return el;
+    });
+    v51Reconcile(V51.osmPool, osmList, function (it) {
+      var el = document.createElement('button'); el.type = 'button'; el.className = 'plq'; el.dataset.osm = it.i; el.textContent = it.t;
+      el.title = 'پلاک ثبت‌شده OpenStreetMap — برای جزئیات کلیک کنید'; return el;
+    });
+    if (!V51.selEl) { V51.selEl = document.createElement('div'); V51.selEl.className = 'pc pcs'; layerEl.appendChild(V51.selEl); }
+    var se = V51.selEl;
+    if (selList.length) {
+      se.style.display = ''; se.style.left = Math.round(selList[0].x) + 'px'; se.style.top = Math.round(selList[0].y) + 'px';
+      if (se.textContent !== selList[0].t) se.textContent = selList[0].t;
+    } else if (se.style.display !== 'none') se.style.display = 'none';
+  }
+
+  /* ---- 17.9.5 پنجره کوچک پلاک OSM ---- */
+  function v51OpenPop(oi, x, y) {
+    if (!V51.osm) return;
+    var r = V51.osm.r[oi]; if (!r) return;
+    var pop = $('plaque-pop'); if (!pop) return;
+    var street = String(r[1] || '').trim();
+    pop.innerHTML =
+      '<button type="button" class="pp-x" aria-label="بستن">×</button>' +
+      '<div class="pp-head"><span class="pp-badge">پ ' + esc(r[0]) + '</span><span class="pp-src">OpenStreetMap</span></div>' +
+      '<div class="pp-row"><span>معبر:</span><b>' + (street ? esc(street) : '<em>نام معبر در OSM ثبت نشده</em>') + '</b></div>' +
+      '<div class="pp-note">فقط نقاط ثبت‌شده — این شماره از داده OpenStreetMap است و بانک کامل پلاک‌های درب شهرداری عمومی نیست.</div>' +
+      '<div class="pp-row pp-meta"><span>مختصات ثبت‌شده:</span><bdi dir="ltr" class="num">' + (+r[2]).toFixed(6) + ' , ' + (+r[3]).toFixed(6) + '</bdi><span class="pp-id">' + esc(r[4] || '') + '</span></div>';
+    pop.hidden = false;
+    pop.style.left = '0px'; pop.style.top = '0px';
+    var pw = pop.offsetWidth || 252, ph = pop.offsetHeight || 140;
+    var W = window.innerWidth, H = window.innerHeight;
+    var px = clamp(x + 16, 8, Math.max(8, W - pw - 8));
+    var py = (y + 18 + ph < H - 70) ? y + 18 : y - ph - 12;
+    py = clamp(py, 66, Math.max(66, H - ph - 10));
+    pop.style.left = px + 'px'; pop.style.top = py + 'px';
+    V51.lastPop = oi;
+  }
+  function v51ClosePop() {
+    var pop = $('plaque-pop'); if (pop && !pop.hidden) pop.hidden = true;
+    V51.lastPop = -1;
+  }
+  function v51WireUi() {
+    var pill = $('btn-bld-pill'); if (pill) pill.addEventListener('click', v51ToggleBldPill);
+    var c1 = $('tgl-autohide'); if (c1) c1.addEventListener('change', function () { v51SetAutoHide(c1.checked); });
+    var c2 = $('tgl-streets'); if (c2) c2.addEventListener('change', function () { v51SetStreetsClose(c2.checked); });
+    var c3 = $('tgl-parcelcodes'); if (c3) c3.addEventListener('change', function () { v51SetShowCodes(c3.checked); });
+    var c4 = $('tgl-osmplaques'); if (c4) c4.addEventListener('change', function () { v51SetShowOsm(c4.checked); });
+    var hud = $('zoom-hud');
+    if (hud) hud.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button[data-hud]'); if (!b) return;
+      var act = b.dataset.hud;
+      if (act === 'bld') v51ToggleBldPill();
+      else if (act === 'codes') v51SetShowCodes(!state.showParcelCodes);
+      else if (act === 'osm') v51SetShowOsm(!state.showOsmPlaques);
+    });
+    var layerEl = $('lbl-layer');
+    if (layerEl) layerEl.addEventListener('click', function (ev) {
+      var b = ev.target.closest('.plq'); if (!b) return;
+      ev.stopPropagation();
+      var rc = b.getBoundingClientRect();
+      v51OpenPop(+b.dataset.osm, rc.left + rc.width / 2, rc.top + rc.height / 2);
+    });
+    var popEl = $('plaque-pop');
+    if (popEl) popEl.addEventListener('click', function (ev) { if (ev.target.closest('.pp-x')) v51ClosePop(); });
+    document.addEventListener('click', function (ev) {
+      if (!ev.target.closest) return;
+      if (ev.target.closest('.plq') || ev.target.closest('#plaque-pop')) return;
+      v51ClosePop();
+    });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') v51ClosePop(); });
+    window.addEventListener('resize', function () { v51ScheduleOverlay(); v51SyncControls(); });
+    if (map) {
+      map.on('moveend', function () { V51.lastUpd = 0; v51ScheduleOverlay(); });
+      map.on('rotate', v51ScheduleOverlay);
+      map.on('pitch', v51ScheduleOverlay);
+    }
+    v51ApplyRasterFade();
+    v51SyncControls();
+  }
+
   /* ------------------------------------------------------------------ *
    * 18) راه‌اندازی — نسخه ۵: بارگذاری دو موجی موازی
    *    موج ۱ (بلاک‌کنندهٔ نخستین رنگ‌آمیزی): core, towers, tiles_parcels
@@ -3929,14 +4463,16 @@
     ['tiles_roads', 9, 'بارگذاری کاشی‌های برداری معابر…'],
     ['aggregations', 6, 'بارگذاری بسته‌های تجمیعی (موتور هم‌مرزی)…'],
     ['dashboard', 2, 'بارگذاری ماتریس تحلیل ۲۵ محله…'],
-    ['tours', 2, 'آماده‌سازی تورهای هوایی سه‌بعدی…']
+    ['tours', 2, 'آماده‌سازی تورهای هوایی سه‌بعدی…'],
+    ['road_labels', 3, 'بارگذاری نام معابر برای برچسب فارسی…'],
+    ['osm_plaques', 3, 'بارگذاری پلاک‌های ثبت‌شده OSM…']
   ];
 
   function onWaveBItem(name) {
     if (name === 'parcels') { decodeParcelsStage(); onParcelsReady(); }
     else if (name === 'tiles_buildings') {
       state.tilesReady.buildings = true;
-      if (map && map.getLayer('buildings-3d')) setLayoutVis('buildings-3d', !!state.layers.buildings);
+      v51ApplyBuildings(false);
     }
     else if (name === 'buildings') {
       if (RAW.buildings && !B) B = { n: RAW.buildings.n, attr: decodeAttrs(RAW.buildings, RAW.buildings.n) };
@@ -3958,6 +4494,8 @@
     else if (name === 'aggregations') { decodeAggStage(); onAggReady(); }
     else if (name === 'dashboard') { DASH = RAW.dashboard; }
     else if (name === 'tours') { TOURS = RAW.tours; }
+    else if (name === 'road_labels') { v51DecodeRoadLabels(); v51SyncControls(); v51ScheduleOverlay(); }
+    else if (name === 'osm_plaques') { v51DecodeOsm(); v51SyncControls(); v51ScheduleOverlay(); }
   }
   function onParcelsReady() {
     updateRmCounts();
@@ -4024,6 +4562,9 @@
     setBuiltFilter(state.builtFilter, { sync: false });
     setRmOnly(state.rmOnly, { silent: true, sync: false });
     setBasemapLabels(state.labels);
+    v51ApplyRasterFade();
+    v51ApplyBuildings(false);
+    v51SyncControls();
     onZoomUi();
     updateCompass();
     $('cnt-bld').textContent = B ? fmt(B.n) : '…';
@@ -4134,6 +4675,25 @@
         setHoodsMode: setHoodsMode, get hoodsMode() { return state.hoodsMode; },
         get ghostFeatures() { try { return map && map.getSource('ghost') && map.getSource('ghost')._data ? map.getSource('ghost')._data.features.length : 0; } catch (e) { return -1; } },
         get coneFeatures() { try { return map && map.getSource('north-cone') && map.getSource('north-cone')._data ? map.getSource('north-cone')._data.features.length : 0; } catch (e) { return -1; } }
+      };
+      // v5.1 hooks — دید شفاف پلاک، خیابان‌ها و پلاک‌ها
+      window.__ZD2.v51 = {
+        snapshot: function () {
+          return {
+            autoHide: !!state.autoHide, streetsClose: !!state.streetsClose, showCodes: !!state.showParcelCodes, showOsm: !!state.showOsmPlaques,
+            visOverride: state.visOverride, bldShown: !!state.bldShown, bldLayout: map && map.getLayer('buildings-3d') ? map.getLayoutProperty('buildings-3d', 'visibility') : null,
+            bldOpacity: map && map.getLayer('buildings-3d') ? map.getPaintProperty('buildings-3d', 'fill-extrusion-opacity') : null,
+            zoom: map ? map.getZoom() : null, hud: !!(state._v51Hud), close: !!state._v51Close,
+            selOvl: V51.selOvl, rlCount: V51.rl ? V51.rl.a.length : 0, osmN: V51.osm ? V51.osm.n : 0, osmNum: V51.osm ? V51.osm.num : 0,
+            rlShown: Object.keys(V51.rlPool).filter(function (k) { return V51.rlPool[k].style.display !== 'none'; }).length,
+            pcShown: Object.keys(V51.pcPool).filter(function (k) { return V51.pcPool[k].style.display !== 'none'; }).length,
+            osmShown: Object.keys(V51.osmPool).filter(function (k) { return V51.osmPool[k].style.display !== 'none'; }).length, osmView: V51.osmView || 0,
+            selPill: V51.selEl && V51.selEl.style.display !== 'none' ? V51.selEl.textContent : ''
+          };
+        },
+        setAutoHide: v51SetAutoHide, setStreetsClose: v51SetStreetsClose, setShowCodes: v51SetShowCodes, setShowOsm: v51SetShowOsm,
+        togglePill: v51ToggleBldPill, applyBuildings: v51ApplyBuildings, refresh: v51ForceOverlay, openPop: v51OpenPop, closePop: v51ClosePop,
+        streetLayers: function () { return { casing: map && map.getLayer('roads-close-casing') ? map.getLayoutProperty('roads-close-casing', 'visibility') : null, line: map && map.getLayer('roads-close-line') ? map.getLayoutProperty('roads-close-line', 'visibility') : null }; }
       };
     } catch (err) {
       console.error('BOOT ERROR', err);

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<meta name="description" content="زیلو ۳ بعدی (نسخه ۵) — شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) با بررسی ویوی شمالی، کارت ارائه PNG آماده واتس‌اپ، شاخص سهولت معامله، مقایسه کنار هم، رشد محله‌ها (۱۳۹۰→۱۳۹۵)، نقشه ماهواره‌ای سه‌بعدی، فیلتر زمین قابل ساخت (R/M)، امتیازدهی مشارکت و بسته‌های تجمیعی منطقه ۱ تهران">
-<title>زیلو ۳ بعدی · نسخه ۵ | شبیه‌ساز ساخت، کارت ارائه، مقایسه و تحلیل مشارکت منطقه ۱ تهران</title>
-<link rel="stylesheet" href="assets/maplibre-gl.css?v=5.0">
-<link rel="stylesheet" href="style.css?v=5.0">
+<meta name="description" content="زیلو ۳ بعدی (نسخه ۵.۱) — دید شفاف پلاک با پنهان‌شدن خودکار بناها در زوم نزدیک، خیابان‌های پرکنتراست و نام فارسی معابر، کد پلاک GIS (parcel1) و پلاک‌های ثبت‌شده OpenStreetMap؛ شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) با بررسی ویوی شمالی، کارت ارائه PNG، شاخص سهولت معامله، مقایسه کنار هم، رشد محله‌ها و تحلیل مشارکت منطقه ۱ تهران">
+<title>زیلو ۳ بعدی · نسخه ۵.۱ | دید شفاف پلاک، خیابان‌های واضح و پلاک‌های واقعی منطقه ۱ تهران</title>
+<link rel="stylesheet" href="assets/maplibre-gl.css?v=5.1">
+<link rel="stylesheet" href="style.css?v=5.1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230a1120'/%3E%3Cpath d='M14 46V18l18 14V18l18 14v14H35V32L17 18v28z' fill='%23f5c451'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -15,6 +15,10 @@
 
   <!-- ======================= نقشه سه‌بعدی ======================= -->
   <div id="map" aria-label="نقشه سه‌بعدی منطقه ۱ تهران"></div>
+
+  <!-- v5.1: لایه برچسب‌های DOM (نام فارسی معابر، کد پلاک GIS، پلاک‌های ثبت‌شده OSM) -->
+  <div id="lbl-layer" class="lbl-layer" aria-label="برچسب‌های نقشه"></div>
+  <div id="plaque-pop" class="plaque-pop" hidden role="dialog" aria-label="جزئیات پلاک ثبت‌شده OpenStreetMap"></div>
 
   <!-- ======================= صفحه بارگذاری ======================= -->
   <div id="loader" role="status" aria-live="polite">
@@ -100,6 +104,12 @@
     </button>
   </div>
 
+  <!-- v5.1: دکمه شناور یک‌لمسی نمای ساختمان / دید زمین -->
+  <button id="btn-bld-pill" class="map-pill on" type="button" aria-pressed="true" title="پنهان‌کردن ساختمان‌های سه‌بعدی برای دیدن پلاک و خیابان‌ها">
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm0 0v9m8-4.5L12 12 4 7.5M12 12v9"/></svg>
+    <span id="btn-bld-pill-lbl">ساختمان ۳بعدی</span>
+  </button>
+
   <!-- ======================= کنترل نقشه (داک شیشه‌ای) ======================= -->
   <aside id="dock" class="dock" aria-label="کنترل نقشه">
     <div class="dock-grab" id="dock-grab" aria-hidden="true"><span></span></div>
@@ -163,6 +173,21 @@
           </button>
           <div class="bf-note">مبتنی بر هم‌پوشانی با لایه ساختمان‌های ۱۴۰۲ — فاقد بنا ≠ حتماً زمین بایر (نیازمند بازدید میدانی). با فعال‌بودن «قابل ساخت R/M»، قطعات پهنه‌های S/G (پارک، باغ، خدمات عمومی) محو و از شمارش خارج می‌شوند.</div>
         </div>
+      </section>
+
+      <section class="dsec" id="dsec-plaques">
+        <h3>دید پلاک و پلاک‌ها</h3>
+        <div class="toggles">
+          <label class="tgl" title="در زوم نزدیک (≥ ۱۷٫۲ یا انتخاب قطعه) ساختمان‌های سه‌بعدی نرم محو می‌شوند تا پلاک و خیابان دیده شود"><input type="checkbox" id="tgl-autohide" checked><span class="tgl-track"></span><span class="tgl-label">دید خودکار پلاک در زوم نزدیک <em>محو بناها</em></span></label>
+          <label class="tgl" title="خطوط معابر لایه ۱۴۰۲ با حاشیه تیره و خط روشن ضخیم‌تر روی نقشه ترسیم می‌شود و نام فارسی معابر نمایش داده می‌شود"><input type="checkbox" id="tgl-streets" checked><span class="tgl-track"></span><span class="tgl-label">خیابان‌های واضح و نام فارسی معابر <em>زوم ≥ ۱۵٫۸</em></span></label>
+          <label class="tgl" title="کد ۱۱ رقمی پلاک از لایه parcel1 — روی نقشه ۷ رقم آخر (یکتا) و در بازرس کد کامل"><input type="checkbox" id="tgl-parcelcodes" checked><span class="tgl-track"></span><span class="tgl-label">کد پلاک GIS (parcel1) <em>زوم ≥ ۱۷٫۶</em></span></label>
+          <label class="tgl" title="فقط پلاک‌های درب ثبت‌شده در OpenStreetMap — نه فهرست کامل شهرداری"><input type="checkbox" id="tgl-osmplaques" checked><span class="tgl-track"></span><span class="tgl-label">پلاک‌های ثبت‌شده OpenStreetMap <em id="cnt-osm-plq">…</em></span></label>
+        </div>
+        <div class="plq-legend">
+          <span class="plq-lg-item"><i class="plq-swatch gis">۰۱۰۷۳۲۲۸۰۱۱</i> کد پلاک GIS (parcel1) — ۷ رقم آخر؛ کد کامل در بازرس</span>
+          <span class="plq-lg-item"><i class="plq-swatch osm">پ ۲۴</i> پلاک ثبت‌شده OSM (فقط نقاط ثبت‌شده)</span>
+        </div>
+        <div class="bf-note">بانک کامل پلاک‌های درب شهرداری عمومی نیست؛ فقط پلاک‌های ثبت‌شده در OSM نمایش داده می‌شوند.</div>
       </section>
 
       <section class="dsec">
@@ -450,6 +475,14 @@
     </div>
   </section>
 
+  <!-- v5.1: نوار شناور کنترل سریع دید پلاک در زوم نزدیک -->
+  <div id="zoom-hud" class="zoom-hud" hidden role="group" aria-label="کنترل سریع دید پلاک">
+    <button type="button" id="hud-codes" data-hud="codes" class="on">کد پلاک GIS</button>
+    <button type="button" id="hud-osm" data-hud="osm" class="on">پلاک OSM</button>
+    <button type="button" id="hud-bld" data-hud="bld" class="on">ساختمان ۳بعدی</button>
+    <span id="hud-z" class="hud-z">زوم</span>
+  </div>
+
   <div id="bg-load" class="bg-load" hidden role="status" aria-live="polite">
     <span class="bgl-dot" aria-hidden="true"></span>
     <span id="bg-load-txt">تکمیل جزئیات نقشه…</span>
@@ -458,8 +491,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 
-<script src="assets/maplibre-gl.js?v=5.0"></script>
-<script src="scoring.js?v=5.0"></script>
-<script src="app.js?v=5.0"></script>
+<script src="assets/maplibre-gl.js?v=5.1"></script>
+<script src="scoring.js?v=5.1"></script>
+<script src="app.js?v=5.1"></script>
 </body>
 </html>
