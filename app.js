@@ -1,13 +1,15 @@
 /* =====================================================================
-   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۴)
+   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۵)
    MapLibre GL JS + موتور امتیازدهی مشارکت (scoring.js)
    نسخه ۴: فیلتر زمین قابل ساخت (R/M)، بارگذاری مرحله‌ای موازی،
    لیبل نقشه پایه، شیت جمع‌وجور موبایل و لینک‌های اشتراکی
+   نسخه ۵: شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) + مخروط ویوی شمالی،
+   شاخص سهولت معامله، کارت ارائه PNG، مقایسه کنار هم و رشد محله‌ها
    ===================================================================== */
 (function () {
   'use strict';
 
-  var VER = '4.0';
+  var VER = '5.0';
   var EMPTY_FC = { type: 'FeatureCollection', features: [] };
   var RAW = {};
   window.ZD = { add: function (name, obj) { RAW[name] = obj; } };
@@ -129,7 +131,10 @@
     is3D: true,
     calc: null,
     calcParcel: -1,
-    sl: { parcels: [], landmarks: [] },
+    sl: { parcels: [], aggs: [], landmarks: [] },
+    sim: null,             // v5: وضعیت شبیه‌ساز ساخت سه‌بعدی
+    pitch: null,           // v5: کارت ارائه
+    hoodsMode: 'matrix',   // v5: حالت داشبورد محله‌ها (matrix | growth)
     opps: { hood: '', area: 0, group: 'RM', score: 55, built: 'all', limit: 80, filtered: [] },
     search: { results: [], active: -1 },
     zcColors: [],
@@ -417,7 +422,9 @@
         'roads': { type: 'vector', tiles: ['zdt://roads/{z}/{x}/{y}'], minzoom: 15, maxzoom: 15, attribution: '' },
         'towers': { type: 'geojson', data: state.towersFC },
         'lm-points': { type: 'geojson', data: state.lmPtsFC },
-        'aggregations': { type: 'geojson', data: state.aggFC || EMPTY_FC }
+        'aggregations': { type: 'geojson', data: state.aggFC || EMPTY_FC },
+        'ghost': { type: 'geojson', data: EMPTY_FC },
+        'north-cone': { type: 'geojson', data: EMPTY_FC }
       },
       layers: [
         { id: 'background', type: 'background', paint: { 'background-color': dark ? '#070c17' : '#e4ebf4' } },
@@ -495,7 +502,19 @@
         { id: 'agg-sel-line', type: 'line', source: 'aggregations', minzoom: 13.0, layout: { visibility: state.layers.agg ? 'visible' : 'none', 'line-join': 'round', 'line-cap': 'round' }, paint: {
             'line-color': '#a7f3d0', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2.4, 15, 4.2, 17, 5.6],
             'line-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0.95, 0] } },
-        { id: 'agg-hit', type: 'line', source: 'aggregations', minzoom: 13.0, layout: { visibility: state.layers.agg ? 'visible' : 'none', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 18, 'line-opacity': 0.012 } }
+        { id: 'agg-hit', type: 'line', source: 'aggregations', minzoom: 13.0, layout: { visibility: state.layers.agg ? 'visible' : 'none', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 18, 'line-opacity': 0.012 } },
+        /* --- v5: مخروط ویوی شمالی و حجم شبیه‌سازی ساخت --- */
+        { id: 'north-cone-fill', type: 'fill', source: 'north-cone', filter: ['==', ['get', 'part'], 'cone'], layout: { visibility: 'visible' }, paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.2 } },
+        { id: 'north-cone-line', type: 'line', source: 'north-cone', filter: ['==', ['get', 'part'], 'cone'], layout: { visibility: 'visible', 'line-join': 'round' }, paint: { 'line-color': '#7dd3fc', 'line-width': 2.4, 'line-opacity': 0.95, 'line-dasharray': [1.7, 1.3] } },
+        { id: 'north-cone-axis', type: 'line', source: 'north-cone', filter: ['==', ['get', 'part'], 'axis'], layout: { visibility: 'visible' }, paint: { 'line-color': '#fde047', 'line-width': 1.8, 'line-opacity': 0.9, 'line-dasharray': [2.6, 2] } },
+        { id: 'ghost-edge', type: 'line', source: 'ghost', filter: ['==', ['get', 'tier'], 0], layout: { visibility: 'visible', 'line-join': 'round' }, paint: { 'line-color': '#e0f2fe', 'line-width': 2.6, 'line-opacity': 1 } },
+        { id: 'ghost-3d', type: 'fill-extrusion', source: 'ghost', layout: { visibility: 'visible' }, paint: {
+            'fill-extrusion-color': ['match', ['get', 'tier'], 0, '#0ea5e9', 1, '#38bdf8', 2, '#fbbf24', 3, '#e0f2fe', '#38bdf8'],
+            'fill-extrusion-height': ['get', 'h'],
+            'fill-extrusion-base': ['get', 'b'],
+            'fill-extrusion-opacity': 0.82,
+            'fill-extrusion-vertical-gradient': true
+          } }
       ]
     };
   }
@@ -1015,11 +1034,15 @@
     $('insp-back').hidden = !from;
     var _ib = $('insp-bs'); if (_ib) _ib.hidden = true;
     $('btn-opps').classList.toggle('active', false);
+    if (state.tour) exitTour(true);
+    clearSim();
+    if (kind === 'parcel' || kind === 'aggregation') { try { initSim(kind, id); } catch (e) { console.warn('initSim', e); } }
     renderInspector(kind, id);
     var body = $('insp-body'); if (body) body.scrollTop = 0;
   }
   function openOpps() {
     if (state.drawer === 'opps') { closeDrawer(); return; }
+    clearSim();
     state.drawer = 'opps';
     $('inspector').hidden = true; $('shortlist-panel').hidden = true;
     $('opps-panel').hidden = false;
@@ -1029,6 +1052,7 @@
   }
   function openShortlist() {
     if (state.drawer === 'shortlist') { closeDrawer(); return; }
+    clearSim();
     state.drawer = 'shortlist';
     $('inspector').hidden = true; $('opps-panel').hidden = true;
     $('shortlist-panel').hidden = false;
@@ -1038,6 +1062,7 @@
   }
   function closeDrawer() {
     var wasOpps = state.drawer === 'opps';
+    clearSim();
     clearSelState(); clearBeacon();
     state.sel = null; state.drawer = null; state.cameFrom = null;
     $('inspector').hidden = true; $('opps-panel').hidden = true; $('shortlist-panel').hidden = true;
@@ -1048,6 +1073,7 @@
   }
   function backFromInspector() {
     var from = state.cameFrom;
+    clearSim();
     clearSelState(); clearBeacon(); state.sel = null;
     document.body.classList.remove('insp-open'); $('inspector').hidden = true;
     syncUrl();
@@ -1148,6 +1174,15 @@
       '<div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm" id="btn-focus-zone">نمایش محدوده این کد پهنه روی نقشه</button></div>' +
       '</div></div>';
 
+    /* --- v5: شاخص سهولت معامله --- */
+    h += dealEaseSectionHtml(parcelDealEase(i), {
+      ownersNote: 'یک پلاک parcel1 → حداقل ۱ مالک/معامله (فرض پایه؛ مالکیت واقعی نیازمند استعلام ثبتی است)',
+      roadNote: roadNm ? ('نزدیک‌ترین معبر اصلی: ' + roadNm + ' (' + fmt(a.roadDist[i]) + ' متر)') : (fmt(a.roadDist[i]) + ' متر تا نزدیک‌ترین معبر اصلی')
+    });
+
+    /* --- v5: شبیه‌سازی ساخت سه‌بعدی --- */
+    h += simSectionHtml();
+
     /* --- ماشین‌حساب مشارکت --- */
     h += '<div class="sec"><div class="sec-title">ماشین‌حساب مشارکت در ساخت<small>محاسبه زنده</small></div>' +
       '<div class="calc"><span class="calc-badge">فرض قابل ویرایش کاربر — قیمت رسمی نیست</span>' +
@@ -1186,6 +1221,7 @@
     }
     $('insp-body').innerHTML = h;
     setShareButton('parcel', i, 'قطعه ' + code);
+    setPitchButton('parcel', i, 'قطعه ' + code);
     wireParcelInspector(i);
   }
 
@@ -1214,6 +1250,7 @@
   function wireParcelInspector(i) {
     var c = state.calc;
     updateCalcLabels(); renderCalcOut();
+    wireSim();
     var bind = function (id, key) {
       var el = $(id); if (!el) return;
       el.addEventListener('input', function () {
@@ -1244,10 +1281,9 @@
     });
   }
   function refreshStarBtn(btn, type, id) {
-    var arr = type === 'parcel' ? state.sl.parcels : state.sl.landmarks;
-    var on = arr.indexOf(id) >= 0;
+    var on = slArr(type).indexOf(id) >= 0;
     btn.classList.toggle('on', on);
-    btn.textContent = type === 'parcel' ? (on ? '✓ در سبد بررسی' : '☆ سبد بررسی') : (on ? '✓ در سبد بررسی' : '☆ سبد بررسی');
+    btn.textContent = on ? '✓ در سبد بررسی' : '☆ سبد بررسی';
   }
 
   function buildParcelSummary(i) {
@@ -1484,6 +1520,7 @@
     if (!zrule) zrule = rule;
     var tier = CORE.marketTier[c.hood] == null ? 60 : CORE.marketTier[c.hood];
     var calc = getAggCalc(ci);
+    var aggStarred = state.sl.aggs.indexOf(ci) >= 0;
     var v = state.zcColors[calc.zcIdx == null ? a.zc[c.members[0]] : calc.zcIdx];
     var R = 40, C = 2 * Math.PI * R;
     var up = c.uplift, upTxt = (up >= 0 ? '+' : '−') + fmt(Math.abs(up), 1);
@@ -1524,6 +1561,12 @@
       (c.roadName ? ' · <b>معبر نزدیک:</b> ' + esc(c.roadName) : '') +
       ' <br>وضعیت ساخت بسته: <b>' + aggBuiltStatus(c).text + '</b> · سطح بازار محله: <b>' + fmt(tier) + ' از ۱۰۰</b> · جانمایی: <span dir="ltr" class="num">' + c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + '</span></div></div>';
 
+    /* --- v5: شاخص سهولت معامله --- */
+    h += dealEaseSectionHtml(aggDealEase(ci), {
+      ownersNote: fmt(c.n) + ' پلاک هم‌مرز → حداقل ' + fmt(c.owners) + ' مالک/معامله لازم است (فرض هر پلاک یک مالک؛ مالکیت واقعی نیازمند استعلام ثبتی است)',
+      roadNote: (c.roadName ? ('معبر نزدیک: ' + c.roadName + ' · جبهه تقریبی ' + fmt(c.frontage) + ' متر') : ('جبهه خیابانی تقریبی ' + fmt(c.frontage) + ' متر'))
+    });
+
     /* --- کارت اعضای بسته --- */
     h += '<div class="sec"><div class="sec-title">قطعات عضو بسته<small>برای بازرسی هر پلاک کلیک کنید</small></div><div class="agg-members">';
     c.members.forEach(function (mi, k) {
@@ -1548,6 +1591,9 @@
       '</div>' +
       '<div class="note gold" style="margin-top:8px"><b>برآورد تحلیلی</b> بر اساس قواعد عمومی طرح تفصیلی — نیازمند تأیید «دستور نقشه» شهرداری تهران. این ارقام قطعی یا مجوز ساختمانی نیستند.</div></div></div>';
 
+    /* --- v5: شبیه‌سازی ساخت سه‌بعدی --- */
+    h += simSectionHtml();
+
     /* --- ماشین‌حساب تجمیعی --- */
     h += '<div class="sec"><div class="sec-title">ماشین‌حساب مشارکت بسته تجمیعی<small>محاسبه زنده</small></div>' +
       '<div class="calc"><span class="calc-badge">فرض قابل ویرایش کاربر — قیمت رسمی نیست</span>' +
@@ -1566,6 +1612,7 @@
       '<button type="button" class="btn primary grow" id="btn-ag-copy">' +
       '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>' +
       'کپی خلاصه بسته تجمیعی</button>' +
+      '<button type="button" class="btn ' + (aggStarred ? 'on' : '') + '" id="btn-ag-star">' + (aggStarred ? '✓ در سبد بررسی' : '☆ سبد بررسی') + '</button>' +
       '<button type="button" class="btn" id="btn-ag-zoom">بزرگ‌نمایی</button></div>' +
       '<div class="btn-row">' +
       '<a class="btn grow" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + c.lat.toFixed(6) + ',' + c.lon.toFixed(6) + '">گوگل مپس</a>' +
@@ -1584,6 +1631,7 @@
     }
     $('insp-body').innerHTML = h;
     setShareButton('aggregation', ci, 'بسته ' + c.id);
+    setPitchButton('aggregation', ci, 'بسته ' + c.id);
     wireAggInspector(ci);
     scheduleLabelLayout();
   }
@@ -1635,6 +1683,8 @@
   function wireAggInspector(ci) {
     var c = state.aggCalc;
     updateAggCalcLabels(); renderAggCalcOut();
+    wireSim();
+    var stb = $('btn-ag-star'); if (stb) stb.addEventListener('click', function () { toggleStar('aggregation', ci); refreshStarBtn(stb, 'aggregation', ci); });
     var bind = function (id, key) { var el = $(id); if (!el) return; el.addEventListener('input', function () { c[key] = +el.value; updateAggCalcLabels(); renderAggCalcOut(); }); };
     bind('ac-owner', 'ownerShare'); bind('ac-floors', 'floors'); bind('ac-occ', 'occ'); bind('ac-cost', 'cost'); bind('ac-price', 'price');
     var cp = $('btn-ag-copy'); if (cp) cp.addEventListener('click', function () {
@@ -1831,23 +1881,30 @@
     try {
       var j = JSON.parse(localStorage.getItem('zd2_sl') || '{}');
       state.sl.parcels = (Array.isArray(j.parcels) ? j.parcels : []).filter(function (i) { return typeof i === 'number' && i >= 0 && i < P.n; });
+      state.sl.aggs = (Array.isArray(j.aggs) ? j.aggs : []).filter(function (i) { return typeof i === 'number' && i >= 0; });
       state.sl.landmarks = (Array.isArray(j.landmarks) ? j.landmarks : []).filter(function (i) { return typeof i === 'number' && i >= 0 && i < CORE.landmarks.length; });
-    } catch (e) { state.sl = { parcels: [], landmarks: [] }; }
+    } catch (e) { state.sl = { parcels: [], aggs: [], landmarks: [] }; }
     updateSlBadge();
   }
   function saveShortlist() { try { localStorage.setItem('zd2_sl', JSON.stringify(state.sl)); } catch (e) { } updateSlBadge(); }
+  function slArr(type) {
+    return type === 'parcel' ? state.sl.parcels : (type === 'aggregation' ? state.sl.aggs : state.sl.landmarks);
+  }
   function updateSlBadge() {
-    var n = state.sl.parcels.length + state.sl.landmarks.length;
+    var n = state.sl.parcels.length + state.sl.aggs.length + state.sl.landmarks.length;
     ['shortlist-count', 'shortlist-count-m'].forEach(function (id) { var el = $(id); if (el) { el.textContent = fmt(n); el.hidden = n === 0; } });
   }
   function toggleStar(type, id) {
-    var arr = type === 'parcel' ? state.sl.parcels : state.sl.landmarks;
+    var arr = slArr(type);
     var k = arr.indexOf(id);
     if (k >= 0) { arr.splice(k, 1); toast('از سبد بررسی حذف شد'); }
-    else { arr.push(id); toast(type === 'parcel' ? 'قطعه به سبد بررسی اضافه شد' : 'برج به سبد بررسی اضافه شد'); }
+    else {
+      arr.push(id);
+      toast(type === 'parcel' ? 'قطعه به سبد بررسی اضافه شد' : (type === 'aggregation' ? 'بسته تجمیعی به سبد بررسی اضافه شد — در جدول «مقایسه کنار هم» قابل مقایسه است' : 'برج به سبد بررسی اضافه شد'));
+    }
     saveShortlist();
     if (state.drawer === 'shortlist') renderShortlist();
-    if (state.drawer === 'opps') renderOpps(true);
+    if (state.drawer === 'opps') { if (state.oppsTab === 'agg') renderAggs(true); else renderOpps(true); }
   }
   function shortlistParcelItem(i) {
     var a = P.attr, band = ZS.jvBand(a.jv[i]);
@@ -1856,45 +1913,106 @@
       '<span class="sl-item-main" data-act="view"><b dir="ltr">' + parcelCode(i) + '</b><span>' + esc(CORE.hoodDict[a.hood[i]]) + ' · ' + fmt(a.area[i]) + ' م² · ' + esc(CORE.zoningRules[a.zc[i]].code) + '</span></span>' +
       '<span class="sl-item-actions"><button type="button" class="btn sm" data-act="view">نمایش</button><button type="button" class="sl-x" data-act="rm" aria-label="حذف">×</button></span></div>';
   }
-  function compareTable(parcels) {
-    var a = P.attr;
-    var cols = parcels.slice(0, 5);
-    var calcs = cols.map(function (i) { return ZS.calcJV(defaultCalc(i)); });
-    var rows = [
-      { l: 'امتیاز مشارکت', get: function (i, k) { return a.jv[i]; }, fmt: function (v) { return fmt(v); }, best: 'max' },
-      { l: 'مساحت (م²)', get: function (i) { return a.area[i]; }, fmt: function (v) { return fmt(v); }, best: 'max' },
-      { l: 'کد پهنه', get: function (i) { return CORE.zoningRules[a.zc[i]].code; }, raw: true },
-      { l: 'پوشش فعلی (٪)', get: function (i) { return a.coverage[i]; }, fmt: function (v) { return fmt(v) + '٪'; }, best: 'min' },
-      { l: 'بر × عمق (م)', get: function (i) { return '<span dir="ltr">' + fmt(a.width[i]) + ' × ' + fmt(a.depth[i]) + '</span>'; }, raw: true },
-      { l: 'فاصله معبر (م)', get: function (i) { return a.roadDist[i]; }, fmt: function (v) { return fmt(v); }, best: 'min' },
-      { l: 'ارزش فروش برآوردی*', get: function (i, k) { return calcs[k].value; }, fmt: function (v) { return fmtMoney(v); }, best: 'max' },
-      { l: 'سهم مالک (۶۰٪)*', get: function (i, k) { return calcs[k].ownerValue; }, fmt: function (v) { return fmtMoney(v); }, best: 'max' }
+  function shortlistAggItem(ci) {
+    var c = AGG.clusters[ci], band = aggScoreBand(c.score);
+    return '<div class="sl-item" data-c="' + ci + '">' +
+      '<span class="opp-score" style="background:' + band.color + ';color:#0b1220">' + fmt(c.score) + '</span>' +
+      '<span class="sl-item-main" data-act="view"><b><span dir="ltr">' + esc(c.id) + '</span> · ' + esc(c.hood) + '</b><span>' + fmt(c.area) + ' م² · ' + fmt(c.n) + ' پلاک · ' + fmt(c.owners) + ' مالک · <bdi dir="ltr">' + esc(c.zcode) + '</bdi></span></span>' +
+      '<span class="sl-item-actions"><button type="button" class="btn sm" data-act="view">نمایش</button><button type="button" class="sl-x" data-act="rm" aria-label="حذف">×</button></span></div>';
+  }
+  /* v5: آیتم یکپارچه برای جدول «مقایسه کنار هم» — قطعه یا بسته تجمیعی */
+  function cmpItem(type, id) {
+    if (type === 'parcel') {
+      var a = P.attr, rule = CORE.zoningRules[a.zc[id]];
+      var o = ZS.calcJV(defaultCalc(id));
+      var de = parcelDealEase(id);
+      return {
+        type: 'parcel', id: id, code: parcelCode(id), hood: CORE.hoodDict[a.hood[id]] || '—', kindLabel: 'تک‌پلاک',
+        area: a.area[id], frontage: a.width[id], zone: rule.code,
+        jv: a.jv[id], built: ZS.BUILT_BANDS[P.bs[id]].tag + ' (' + fmt(a.coverage[id]) + '٪)',
+        owners: 1, gross: o.gross, ease: de.score, easeParts: de.parts, value: o.value, ownerValue: o.ownerValue
+      };
+    }
+    var c = AGG.clusters[id], zrule = clusterDominantRule(c);
+    var o2 = ZS.calcJV(defaultAggCalc(id));
+    var de2 = aggDealEase(id), st = aggBuiltStatus(c);
+    return {
+      type: 'aggregation', id: id, code: c.id, hood: c.hood, kindLabel: 'بسته ' + fmt(c.n) + ' پلاکی',
+      area: c.area, frontage: c.frontage, zone: c.zcode,
+      jv: c.jv, built: st.text.split(' · ')[0],
+      owners: c.owners, gross: o2.gross, ease: de2.score, easeParts: de2.parts, value: o2.value, ownerValue: o2.ownerValue
+    };
+  }
+  function cmpHeaderCells(cols) {
+    var h = '<th>مقایسه کنار هم</th>';
+    cols.forEach(function (c) {
+      var code = c.type === 'parcel' ? c.code : c.code;
+      h += '<th><span class="cmp-code" dir="ltr">' + esc(code) + '</span><span class="cmp-kind">' + esc(c.kindLabel) + ' · ' + esc(c.hood) + '</span></th>';
+    });
+    return h;
+  }
+  function cmpRowsDef() {
+    return [
+      { l: 'مساحت (م²)', get: function (c) { return c.area; }, fmt: function (v) { return fmt(v); }, best: 'max' },
+      { l: 'بر / جبهه خیابانی (م)', get: function (c) { return c.frontage; }, fmt: function (v) { return fmt(v); }, best: 'max' },
+      { l: 'کد پهنه ۱۴۰۰', get: function (c) { return c.zone; }, raw: true },
+      { l: 'امتیاز مشارکت', get: function (c) { return c.jv; }, fmt: function (v) { return fmt(v, 1); }, best: 'max' },
+      { l: 'وضعیت ساخت', get: function (c) { return c.built; }, raw: true },
+      { l: 'تعداد مالک احتمالی', get: function (c) { return c.owners; }, fmt: function (v) { return fmt(v); }, best: 'min' },
+      { l: 'زیربنای برآوردی (م²)*', get: function (c) { return c.gross; }, fmt: function (v) { return fmt(v); }, best: 'max' },
+      { l: 'شاخص سهولت معامله', get: function (c) { return c.ease; }, fmt: function (v) { return fmt(v, 1); }, best: 'max' }
     ];
-    var h = '<div class="cmp-wrap"><table class="cmp-table"><thead><tr><th>مقایسه</th>';
-    cols.forEach(function (i) { h += '<th><span class="cmp-code" dir="ltr">' + parcelCode(i) + '</span></th>'; });
-    h += '</tr></thead><tbody>';
+  }
+  function compareTable(items) {
+    var cols = items.slice(0, 3).map(function (it) { return cmpItem(it.type, it.id); });
+    var rows = cmpRowsDef();
+    var h = '<div class="cmp-wrap"><table class="cmp-table"><thead><tr>' + cmpHeaderCells(cols) + '</tr></thead><tbody>';
     rows.forEach(function (r) {
-      var vals = cols.map(function (i, k) { return r.get(i, k); });
-      var bestIdx = -1;
-      if (r.best) {
+      var vals = cols.map(function (c) { return r.get(c); });
+      var bestIdx = [];
+      if (r.best && !r.raw) {
         var bv = r.best === 'max' ? -1e18 : 1e18;
-        vals.forEach(function (v, k) { if (r.best === 'max' ? v > bv : v < bv) { bv = v; bestIdx = k; } });
+        vals.forEach(function (v) { if (r.best === 'max' ? v > bv : v < bv) bv = v; });
+        vals.forEach(function (v, k) { if (Math.abs(v - bv) < 1e-9) bestIdx.push(k); });
+        if (bestIdx.length === vals.length) bestIdx = []; // همه مساوی → بدون برنده
       }
       h += '<tr><td>' + r.l + '</td>';
-      vals.forEach(function (v, k) { h += '<td class="' + (k === bestIdx ? 'best' : '') + '">' + (r.raw ? v : r.fmt(v)) + '</td>'; });
+      vals.forEach(function (v, k) {
+        var isBest = bestIdx.indexOf(k) >= 0;
+        h += '<td class="' + (isBest ? 'best' : '') + '">' + (isBest ? '<span class="win-star" title="برترین مقدار این ردیف">★</span>' : '') + (r.raw ? esc(v) : r.fmt(v)) + '</td>';
+      });
       h += '</tr>';
     });
-    h += '</tbody></table></div><div class="of-hint" style="margin:-4px 2px 10px">* برآورد با فرض پیش‌فرض هر قطعه (سهم مالک ۶۰٪، طبقات و سطح اشغال از قواعد پهنه، قیمت فروش پیش‌فرض تیر بازار محله) — در بازرس هر قطعه قابل ویرایش است.</div>';
+    h += '</tbody></table></div>';
+    h += '<div class="cmp-legend">★ <b>هایلایت زمردی = برترین مقدار هر ردیف</b> (برای مساحت، جبهه، امتیاز مشارکت و زیربنا بیشترین؛ برای تعداد مالک و شاخص سهولت معامله بهترین = موانع کمتر). اگر همه مقادیر یک ردیف مساوی باشند برنده‌ای نشان داده نمی‌شود.<br>* زیربنای برآوردی = مساحت × سطح اشغال × طبقات پایه پهنه (فرض پیش‌فرض) — برآورد تحلیلی، نه مجوز ساخت.</div>';
+    h += '<div class="cmp-ease-strip"><b>ضریب شاخص سهولت معامله:</b> ۰٫۳۵×سهولت مالکیت + ۰٫۲۰×دسترسی به معبر + ۰٫۲۰×نظم هندسه + ۰٫۲۵×سهولت تخریب/وضعیت ساخت<br>' +
+      cols.map(function (c) {
+        return '<span class="cmp-ease-item"><i></i><b dir="ltr">' + esc(c.code) + '</b> ' + fmt(c.ease, 1) +
+          ' <span style="color:var(--faint)">(مالکیت ' + fmt(c.easeParts.own) + ' · دسترسی ' + fmt(c.easeParts.access) + ' · هندسه ' + fmt(c.easeParts.geom) + ' · تخریب ' + fmt(c.easeParts.built) + ')</span></span>';
+      }).join('') + '</div>';
+    if (items.length > cols.length) h += '<div class="of-hint" style="margin:-4px 2px 10px">حداکثر ۳ مورد هم‌زمان در جدول «مقایسه کنار هم» نشان داده می‌شود؛ ' + fmt(items.length - cols.length) + ' مورد دیگر در سبد باقی مانده است (برای مقایسه، مورد دیگری را از سبد حذف کنید).</div>';
     return h;
   }
   function renderShortlist() {
     var sl = state.sl, h = '';
+    var aggItems = sl.aggs.filter(function (i) { return AGG && AGG.clusters[i]; });
+    var cmpItems = [];
+    sl.parcels.forEach(function (i) { cmpItems.push({ type: 'parcel', id: i }); });
+    aggItems.forEach(function (i) { cmpItems.push({ type: 'aggregation', id: i }); });
     h += '<div class="sl-sec-title">قطعات منتخب <span>' + fmt(sl.parcels.length) + ' مورد</span></div>';
     if (!sl.parcels.length) h += '<div class="sl-empty">هنوز قطعه‌ای نشان نکرده‌اید.<br>در بازرس هر قطعه روی «☆ سبد بررسی» بزنید تا اینجا کنار هم مقایسه شوند.</div>';
-    else {
-      h += sl.parcels.map(shortlistParcelItem).join('');
-      if (sl.parcels.length >= 2) h += compareTable(sl.parcels);
-      h += '<div class="btn-row" style="margin-bottom:6px">' + (sl.parcels.length >= 2 ? '<button type="button" class="btn sm" id="btn-copy-compare">کپی جدول مقایسه</button>' : '') +
+    else h += sl.parcels.map(shortlistParcelItem).join('');
+    h += '<div class="sl-sec-title" style="margin-top:10px">بسته‌های تجمیعی منتخب <span>' + fmt(aggItems.length) + ' مورد</span></div>';
+    if (!aggItems.length) h += '<div class="sl-empty">بسته تجمیعی در سبد نیست.<br>در بازرس هر بسته (مثل AGG-001) روی «☆ سبد بررسی» بزنید تا کنار قطعات یا بسته‌های دیگر مقایسه شود.</div>';
+    else h += aggItems.map(shortlistAggItem).join('');
+    if (cmpItems.length >= 2) {
+      h += '<div class="sl-sec-title" style="margin-top:12px">مقایسه کنار هم <span>' + fmt(Math.min(cmpItems.length, 3)) + ' مورد' + (cmpItems.length > 3 ? ' از ' + fmt(cmpItems.length) : '') + '</span></div>';
+      h += compareTable(cmpItems);
+    } else if (cmpItems.length === 1) {
+      h += '<div class="of-hint" style="margin:2px 2px 10px">برای فعال‌شدن جدول «مقایسه کنار هم»، دست‌کم یک قطعه یا بسته تجمیعی دیگر به سبد اضافه کنید.</div>';
+    }
+    if (sl.parcels.length || aggItems.length) {
+      h += '<div class="btn-row" style="margin-bottom:6px">' + (cmpItems.length >= 2 ? '<button type="button" class="btn sm" id="btn-copy-compare">کپی جدول مقایسه</button>' : '') +
         '<button type="button" class="btn sm ghost" id="btn-clear-sl">پاک‌کردن سبد</button></div>';
     }
     h += '<div class="sl-sec-title" style="margin-top:16px">برج‌های شاخص منتخب <span>' + fmt(sl.landmarks.length) + ' مورد</span></div>';
@@ -1912,29 +2030,31 @@
     $('shortlist-body').onclick = function (e) {
       var act = e.target.closest('[data-act]'); if (!act) return;
       var item = act.closest('.sl-item'); if (!item) return;
-      var p = item.dataset.p, l = item.dataset.l;
+      var p = item.dataset.p, l = item.dataset.l, c = item.dataset.c;
       if (act.dataset.act === 'view') {
         if (p != null) selectParcel(+p, { from: 'shortlist', fly: true });
+        else if (c != null) selectAgg(+c, { from: 'shortlist', fly: true });
         else if (l != null) selectLandmark(+l, { from: 'shortlist', fly: true });
       } else if (act.dataset.act === 'rm') {
         if (p != null) { toggleStar('parcel', +p); }
+        else if (c != null) { toggleStar('aggregation', +c); }
         else if (l != null) { toggleStar('landmark', +l); }
       }
     };
     var cc = $('btn-copy-compare');
     if (cc) cc.addEventListener('click', function () {
-      var cols = sl.parcels.slice(0, 5), a = P.attr;
-      var lines = ['📊 مقایسه قطعات مشارکت — زیلو ۳ بعدی منطقه ۱'];
-      cols.forEach(function (i, k) {
-        var o = ZS.calcJV(defaultCalc(i));
-        lines.push((k + 1) + ') پلاک ' + parcelCode(i) + ' | ' + CORE.hoodDict[a.hood[i]] + ' | پهنه ' + CORE.zoningRules[a.zc[i]].code + ' | مساحت ' + fmt(a.area[i]) + ' م² | پوشش ' + fmt(a.coverage[i]) + '٪');
-        lines.push('   امتیاز مشارکت ' + fmt(a.jv[i]) + ' | ارزش فروش برآوردی ' + fmtMoney(o.value) + ' | سهم مالک ۶۰٪ ' + fmtMoney(o.ownerValue));
+      var cols = cmpItems.slice(0, 3).map(function (it) { return cmpItem(it.type, it.id); });
+      var lines = ['📊 مقایسه کنار هم — زیلو ۳ بعدی منطقه ۱'];
+      cols.forEach(function (c, k) {
+        lines.push((k + 1) + ') ' + (c.type === 'parcel' ? 'پلاک ' + c.code : 'بسته ' + c.code) + ' | ' + c.hood + ' | پهنه ' + c.zone + ' | مساحت ' + fmt(c.area) + ' م² | بر/جبهه ' + fmt(c.frontage) + ' م');
+        lines.push('   امتیاز مشارکت ' + fmt(c.jv, 1) + ' | وضعیت ساخت ' + c.built + ' | تعداد مالک احتمالی ' + fmt(c.owners) + ' | زیربنای برآوردی ' + fmt(c.gross) + ' م²');
+        lines.push('   شاخص سهولت معامله ' + fmt(c.ease, 1) + ' (مالکیت ' + fmt(c.easeParts.own) + ' · دسترسی ' + fmt(c.easeParts.access) + ' · هندسه ' + fmt(c.easeParts.geom) + ' · تخریب ' + fmt(c.easeParts.built) + ') | ارزش فروش برآوردی ' + fmtMoney(c.value) + ' | سهم مالک ۶۰٪ ' + fmtMoney(c.ownerValue));
       });
-      lines.push('⚠️ برآورد تحلیلی — نیازمند تأیید دستور نقشه شهرداری تهران.');
+      lines.push('⚠️ برآورد تحلیلی — شاخص سهولت معامله = ۰٫۳۵×مالکیت + ۰٫۲۰×دسترسی + ۰٫۲۰×هندسه + ۰٫۲۵×تخریب؛ نیازمند تأیید دستور نقشه شهرداری تهران و استعلام ثبتی.');
       copyText(lines.join('\n')).then(function (ok) { toast(ok ? 'جدول مقایسه کپی شد' : 'کپی ناموفق بود'); });
     });
     var cl = $('btn-clear-sl');
-    if (cl) cl.addEventListener('click', function () { state.sl = { parcels: [], landmarks: [] }; saveShortlist(); renderShortlist(); toast('سبد بررسی پاک شد'); });
+    if (cl) cl.addEventListener('click', function () { state.sl = { parcels: [], aggs: [], landmarks: [] }; saveShortlist(); renderShortlist(); toast('سبد بررسی پاک شد'); });
   }
 
   /* ------------------------------------------------------------------ *
@@ -2186,7 +2306,7 @@
     map.on('zoom', onZoomUi);
     map.on('zoomend', function () { onZoomUi(); scheduleLabelLayout(); });
     map.on('moveend', function () { scheduleLabelLayout(); });
-    map.on('idle', function () { scheduleLabelLayout(); });
+    map.on('idle', function () { scheduleLabelLayout(); tryUpgradeSimPolygon(); });
     map.on('click', function (e) { if (state.drawer === 'opps') renderOpps(true); });
   }
   var lastZoomClass = '';
@@ -2291,9 +2411,16 @@
     h += '<h3>۷‑ب) نسخه ۴ — زمین قابل ساخت (R/M)، لینک مستقیم و سرعت</h3><ul>' +
       '<li><b>فیلتر «فقط قابل ساخت (R/M)» (پیش‌فرض روشن):</b> قطعات پهنه‌های سکونت (R) و مختلط (M) «قابل ساخت» در نظر گرفته می‌شوند؛ قطعات پهنه‌های حفاظت سبز و باز (G — باغ‌ها، پارک‌ها، باغ‌های سفارت‌خانه‌ها) و فعالیت و خدمات (S — مراکز تجاری/اداری/خدماتی) روی نقشه محو (کم‌رنگ) و از شمارش فیلترها خارج می‌شوند؛ توجه کنید پهنه‌های S برای پروژه‌های تجاری ممکن است قابلیت ساخت داشته باشند و با خاموش‌کردن کلید R/M دوباره دیده می‌شوند. شمارش دقیق: از ' + fmt(P ? P.rmCounts.all[0] : 0) + ' قطعه فاقد بنا، ' + fmt(P ? P.rmCounts.rm[0] : 0) + ' قطعه قابل ساخت R/M و ' + fmt(P ? (P.rmCounts.all[0] - P.rmCounts.rm[0]) : 0) + ' قطعه غیر R/M (G: ' + fmt(P ? P.zgCounts.land[3] : 0) + ' · S: ' + fmt(P ? P.zgCounts.land[2] : 0) + ') است. در کل ' + fmt(P ? P.rmCounts.rmTotal : 0) + ' قطعه R/M در برابر ' + fmt(P ? P.rmCounts.nonRm : 0) + ' قطعه غیر R/M وجود دارد. توجه: «قابل ساخت» صرفاً بر پایه گروه پهنه است؛ حتی درون R/M نیز ۱۳۱ قطعه با کاربری فضای سبز و ۲۵۶ قطعه تأسیسات (عمدتاً کوچک) وجود دارد؛ «فاقد بنا ≠ زمین بایر» و کاربرد فعلی قطعه (کاربری) باید در بازدید/استعلام بررسی شود.</li>' +
       '<li><b>لینک مستقیم (Deep Link):</b> پارامترهای نشانی قابل اشتراک‌گذاری هستند: <bdi dir="ltr">?mode=jv|zoning|area|built</bdi>، <bdi dir="ltr">?bf=all|land|low|built|dense</bdi>، <bdi dir="ltr">?rm=1|0</bdi>، <bdi dir="ltr">?parcel=&lt;کد ۱۱ رقمی&gt;</bdi>، <bdi dir="ltr">?agg=AGG-001</bdi>، <bdi dir="ltr">?tower=&lt;شماره برج&gt;</bdi> و <bdi dir="ltr">?hood=&lt;نام محله&gt;</bdi>. دکمه «کپی لینک» در سربرگ بازرس قطعه، بسته تجمیعی و برج شاخص همین نشانی را کپی می‌کند و با بازکردن آن، نقشه مستقیم روی همان عارضه با همان حالت رنگ‌آمیزی و فیلترها می‌نشیند.</li>' +
-      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=4.0</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
+      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=5.0</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
       '<li><b>لیبل نقشه پایه:</b> در دکمه «لیبل نقشه پایه» می‌توان نام معابر/عارضه‌های Esri را خاموش کرد؛ در حالت «وضعیت ساخت» این لیبل‌ها به‌صورت خودکار خاموش می‌شوند تا رنگ قطعات و برج‌های ما واضح بماند.</li>' +
       '<li><b>شیت موبایل:</b> کشوی «کنترل نقشه» در موبایل به‌صورت پیش‌فرض حدود نصف صفحه است تا نقشه سه‌بعدی پشت آن قابل دیدن بماند؛ با دستگیره بالای شیت می‌توان آن را کشید/باز کرد (کشیدن به پایین = بستن، به بالا = باز کردن کامل).</li></ul>';
+    h += '<h3>۷‑ج) نسخه ۵ — شبیه‌ساز ساخت، شاخص سهولت معامله، کارت ارائه، مقایسه و رشد محله‌ها</h3><ul>' +
+      '<li><b>شبیه‌ساز ساخت سه‌بعدی (قبل / بعد):</b> حجم پیشنهادی (Massing) با پلان پلکانی شیشه‌ای/طلایی روی هندسه واقعی قطعه یا بسته تجمیعی روی نقشه نمایش داده می‌شود. اسلایدر طبقات از ۱ تا سقف «طبقات پایه پهنه + ۲» (حداکثر ۲۰) است و ارتفاع برآوردی = ۴٫۵ + (طبقات−۱)×۳٫۲ متر؛ زیربنای کل = مساحت × سطح اشغال برآوردی پهنه × طبقات؛ تعداد واحد تقریبی با فرض میانگین ۱۲۰ م² (پهنه R)، ۹۵ م² (پهنه M) یا ۱۱۰ م² (سایر) بر واحد. جدول قبل/بعد، ارقام موجود را از بناهای داخل محدوده در لایه ۱۴۰۲ (مساحت بنا × طبقات تخمینی) می‌گیرد. همه ارقام «برآورد تحلیلی» است.</li>' +
+      '<li><b>بررسی ویوی شمالی (البرز):</b> مخروطی با زاویه ±۲۸° از شمال واقعی و برد ۲۵۰ متر از مرکز قطعه/بسته ترسیم می‌شود و همه بناهای لایه ۱۴۰۲ که مرکزشان داخل این مخروط است بررسی می‌شوند. معیار: ارتفاع بلندترین مانع داخل مخروط نسبت به ارتفاع برآوردی پروژه — کمتر از ۵۰٪ «آزاد»، ۵۰ تا ۱۰۰٪ «نیمه‌محدود» و ۱۰۰٪ یا بیشتر «محدود». ارتفاع بناها در این لایه «تخمینی نمایشی» است؛ نتیجه مبتنی بر ارتفاع‌های برآوردی لایه ساختمان‌های ۱۴۰۲ است و نیازمند بررسی میدانی. برج‌های شاخص و بناهای ثبت‌نشده در این بررسی لحاظ نشده‌اند.</li>' +
+      '<li><b>شاخص سهولت معامله (Deal Ease · ۰ تا ۱۰۰):</b> ۰٫۳۵×سهولت مالکیت + ۰٫۲۰×دسترسی به معبر + ۰٫۲۰×نظم و هندسه + ۰٫۲۵×سهولت تخریب/وضعیت ساخت. «سهولت مالکیت» برای یک پلاک = ۱۰۰ (فرض حداقل ۱ مالک/معامله) و برای بسته = زیرشاخه سهولت مالکیت موتور تجمیع (۲ مالک ۱۰۰، ۳ مالک ۷۲، ۴ مالک ۵۰)؛ «دسترسی»، «هندسه» و «تخریب» از زیرشاخه‌های همان موتور امتیازدهی JV است. این شاخص موانع معامله را خلاصه می‌کند و برآورد تحلیلی است — جایگزین استعلام ثبتی و کارشناسی نیست.</li>' +
+      '<li><b>کارت ارائه گرافیکی (PNG ۱۰۸۰×۱۳۵۰):</b> در بازرس قطعه و بسته تجمیعی دکمه «کارت ارائه» یک پوستر ۴:۵ آماده واتس‌اپ/تلگرام/اینستاگرام روی canvas مرورگر می‌سازد: پلان برداری محدوده، مساحت، پهنه ۱۴۰۰، جبهه/بر×عمق، وضعیت ساخت، تعداد مالک احتمالی، امتیاز مشارکت، شاخص سهولت معامله، طبقات و زیربنای برآوردی (هم‌گام با شبیه‌ساز در صورت فعال بودن)، سهم پیشنهادی مالک/سازنده (هم‌گام با ماشین‌حساب) و لینک مستقیم. خط مشاور (نام و شماره) اختیاری است و فقط در حافظه همین دستگاه ذخیره می‌شود؛ اگر خالی باشد هیچ نام یا شماره‌ای روی کارت چاپ نمی‌شود. کل ساخت تصویر محلی است.</li>' +
+      '<li><b>مقایسه کنار هم (سبد بررسی):</b> می‌توان قطعه‌ها و بسته‌های تجمیعی را هم‌زمان در سبد گذاشت و تا ۳ مورد را در جدول ردیف‌به‌ردیف مقایسه کرد: مساحت، بر/جبهه، کد پهنه ۱۴۰۰، امتیاز مشارکت، وضعیت ساخت، تعداد مالک احتمالی، زیربنای برآوردی و شاخص سهولت معامله — برترین مقدار هر ردیف با هایلایت زمردی و نشان ستاره مشخص می‌شود (اگر همه مقادیر مساوی باشند برنده‌ای نمایش داده نمی‌شود).</li>' +
+      '<li><b>رشد و تحول محله‌ها (۱۳۹۰→۱۳۹۵):</b> در داشبورد «تحلیل محله‌ها» تب دوم نمودار رتبه‌بندی درصد رشد جمعیت ۲۵ محله را از داده واقعی سرشماری ۱۳۹۰ و ۱۳۹۵ (لایه communities) نشان می‌دهد. هیچ عدد یا پیش‌بینی پس از ۱۳۹۵ وجود ندارد و ستون «پهنه غالب» فقط ترکیب غالب پهنه‌بندی ۱۴۰۰ فعلی است، نه ادعای تغییر پهنه در بازه.</li></ul>';
     h += '<h3>۸) مجوزها و اعتبارها</h3><ul>' +
       '<li>MapLibre GL JS v4.7.1 — مجوز BSD-3-Clause · فونت Vazirmatn — مجوز SIL OFL 1.1</li>' +
       '<li>تصاویر ماهواره‌ای و نقشه‌های پایه: © Esri, Maxar, Earthstar Geographics, HERE, Garmin, © OpenStreetMap contributors</li>' +
@@ -2316,6 +2443,12 @@
   function closeHoods() { $('hoods-modal').hidden = true; }
   function renderHoods() {
     var body = $('hoods-body'); if (!body) return;
+    document.querySelectorAll('#hoods-tabs .ht-btn').forEach(function (b) {
+      var on = b.dataset.hm === state.hoodsMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (state.hoodsMode === 'growth') { renderHoodsGrowth(body); return; }
     var H = DASH.hoods.slice(), sort = state.hoodsSort;
     H.sort(function (a, b) {
       var va = a[sort.key], vb = b[sort.key];
@@ -2384,6 +2517,47 @@
     });
     h += '</tbody></table></div>';
     h += '<div class="hoods-foot-note"><b>روش:</b> «میانگین امتیاز مشارکت» روی قطعات مسکونی R/M با مساحت ≥۲۵۰ م² داخل محدوده رسمی · «فرصت ۸۰+» تعداد قطعات واجد شرایط با امتیاز ≥۸۰ · «بسته‌های تجمیعی» بسته‌های منتخب صادرشده در هر محله · «پوشش parcel1» نسبت مساحت قطعات به مساحت محله (اقدسیه و ازگل در parcel1 قطعه ندارند؛ سوهانک نیز فقط ۰٫۵٪ پوشش دارد) · جمعیت از لایه communities · برج‌ها از ۲۲۴ برج شاخص (فرشته و کامرانیه ذیل الهیه/فرمانیه، آجودانیه ذیل اقدسیه). <b>روی هر ردیف بزنید تا دوربین سه‌بعدی به آن محله پرواز کند.</b></div>';
+    body.innerHTML = h;
+  }
+
+
+  /* ------------------------------------------------------------------ *
+   * 16.55) v5 — نمای «رشد و تحول محله‌ها (۱۳۹۰→۱۳۹۵)» — داده واقعی سرشماری
+   * ------------------------------------------------------------------ */
+  function setHoodsMode(mode) {
+    state.hoodsMode = mode === 'growth' ? 'growth' : 'matrix';
+    if (!$('hoods-modal').hidden || DASH) renderHoods();
+  }
+  function renderHoodsGrowth(body) {
+    var H = DASH.hoods.slice().sort(function (a, b) { return (b.growthPct || 0) - (a.growthPct || 0); });
+    var maxAbs = Math.max.apply(null, H.map(function (x) { return Math.abs(x.growthPct || 0); })) || 1;
+    var tot90 = (DASH.totals && DASH.totals.pop90 != null) ? DASH.totals.pop90 : H.reduce(function (t, x) { return t + (x.pop90 || 0); }, 0);
+    var tot95 = (DASH.totals && DASH.totals.pop95 != null) ? DASH.totals.pop95 : H.reduce(function (t, x) { return t + (x.pop95 || 0); }, 0);
+    var totGrowth = tot90 ? (tot95 - tot90) / tot90 * 100 : 0;
+    var upN = H.filter(function (x) { return (x.growthPct || 0) > 0; }).length;
+    var top = H[0], bot = H[H.length - 1];
+    var h = '<div class="growth-summary">' +
+      '<div class="hs-chip"><span>جمعیت منطقه ۱ · ۱۳۹۰ → ۱۳۹۵</span><b dir="ltr">' + fmt(tot90) + ' → ' + fmt(tot95) + '</b><span style="color:var(--emerald);font-weight:800" dir="ltr">+' + fmt(totGrowth, 1) + '٪ (' + fmt(tot95 - tot90) + ' نفر)</span></div>' +
+      '<div class="hs-chip"><span>بیشترین رشد جمعیت (۱۳۹۰→۱۳۹۵)</span><b>' + esc(top.name) + ' <small dir="ltr">+' + fmt(top.growthPct, 1) + '٪</small></b></div>' +
+      '<div class="hs-chip warn"><span>بیشترین کاهش جمعیت (۱۳۹۰→۱۳۹۵)</span><b>' + esc(bot.name) + ' <small dir="ltr">−' + fmt(Math.abs(bot.growthPct), 1) + '٪</small></b></div>' +
+      '<div class="hs-chip"><span>محله‌های با رشد مثبت</span><b>' + fmt(upN) + ' <small>از ' + fmt(H.length) + ' محله</small></b></div>' +
+      '</div>';
+    h += '<div class="growth-list">';
+    H.forEach(function (x, k) {
+      var g = x.growthPct || 0, up = g >= 0;
+      var w = clamp(Math.abs(g) / maxAbs * 100, 2, 100);
+      var covZero = x.coverageFlag || x.coveragePct === 0;
+      h += '<button type="button" class="gr-row" data-ci="' + x.i + '" title="پرواز سه‌بعدی به محله ' + esc(x.name) + '">' +
+        '<span class="gr-rank">' + fmt(k + 1) + '</span>' +
+        '<span class="gr-name">' + esc(x.name) + '<small>' + (covZero ? '⚠ بدون پوشش parcel1' : 'پوشش parcel1: ' + fmt(x.coveragePct, 1) + '٪') + '</small></span>' +
+        '<span class="gr-bar-wrap"><span class="gr-bar-track"><i class="gr-bar-fill ' + (up ? 'up' : 'down') + '" style="width:' + w + '%"></i></span></span>' +
+        '<span class="gr-pct ' + (up ? 'up' : 'down') + '">' + (up ? '▲ +' : '▼ −') + fmt(Math.abs(g), 1) + '٪</span>' +
+        '<span class="gr-pop">' + fmt(x.pop90) + ' → ' + fmt(x.pop95) + '<small>' + (up ? '+' : '−') + fmt(Math.abs(x.growthAbs || 0)) + ' نفر</small></span>' +
+        '<span class="gr-zone"><b dir="ltr">' + esc(x.dominantZone || '—') + '</b> ' + esc((x.dominantDesc || '').slice(0, 28)) + ' · ' + fmt(x.dominantShare, 1) + '٪<small>' + esc((x.topZones || '').slice(0, 46)) + '</small></span>' +
+        '</button>';
+    });
+    h += '</div>';
+    h += '<div class="growth-foot-note"><b>داده واقعی و بدون برون‌یابی:</b> جمعیت ۱۳۹۰ و ۱۳۹۵ مستقیماً از لایه communities (سرشماری رسمی) است و هیچ عدد یا پیش‌بینی پس از ۱۳۹۵ در این نمودار وجود ندارد. «پهنه غالب» کد پهنه‌بندی ۱۴۰۰ فعلی است — سری زمانی پهنه‌بندی در آرشیو نیست، پس این ستون «تغییر پهنه در بازه» را ادعا نمی‌کند و فقط ترکیب غالب امروز محله را نشان می‌دهد. محله‌هایی که با «⚠ بدون پوشش parcel1» مشخص‌اند (اقدسیه، ازگل) در لایه قطعات داده ندارند. روی هر ردیف بزنید تا دوربین سه‌بعدی به آن محله پرواز کند و بازرس محله باز شود.</div>';
     body.innerHTML = h;
   }
 
@@ -2532,6 +2706,7 @@
     var tour = TOURS.tours[ti]; if (!tour) return;
     if (state.tour) exitTour(true);
     if (state.drawer) closeDrawer();
+    clearSim();
     $('hoods-modal').hidden = true; $('tour-picker').hidden = true;
     setOrbit(false); clearHover();
     state.tour = { ti: ti, si: -1, playing: true, timer: 0, remain: 0, dwell: 0, hl: null, ended: false };
@@ -2649,6 +2824,10 @@
     $('btn-hoods').addEventListener('click', openHoods);
     $('hoods-close').addEventListener('click', closeHoods);
     $('hoods-modal').addEventListener('click', function (e) { if (e.target === $('hoods-modal')) closeHoods(); });
+    var htabs = $('hoods-tabs');
+    if (htabs) htabs.addEventListener('click', function (e) {
+      var b = e.target.closest('.ht-btn'); if (b) setHoodsMode(b.dataset.hm);
+    });
     $('hoods-body').addEventListener('click', function (e) {
       var sb = e.target.closest('.h-sort');
       if (sb) {
@@ -2657,7 +2836,7 @@
         else { state.hoodsSort.key = k; state.hoodsSort.dir = (k === 'name' || k === 'dominantZone') ? 1 : -1; }
         renderHoods(); return;
       }
-      var row = e.target.closest('.h-row');
+      var row = e.target.closest('.h-row, .gr-row');
       if (row) {
         var ci = +row.dataset.ci;
         closeHoods();
@@ -2710,6 +2889,7 @@
       if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $('search-input').focus(); }
       else if (e.key === 'Escape') {
         if (state.tour) exitTour(false);
+        else if (!$('pitch-modal').hidden) closePitch();
         else if (!$('hoods-modal').hidden) closeHoods();
         else if (!$('tour-picker').hidden) $('tour-picker').hidden = true;
         else if (!$('info-modal').hidden) $('info-modal').hidden = true;
@@ -2718,6 +2898,7 @@
       } else if (e.key === '3' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { set3D(true); }
       else if (e.key === '2' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { set3D(false); }
     });
+    wirePitch();
   }
 
   /* ------------------------------------------------------------------ *
@@ -2852,7 +3033,7 @@
   function setShareButton(kind, id, label) {
     var b = $('insp-share');
     if (!b) return;
-    if (!kind || id == null) { b.hidden = true; b.onclick = null; return; }
+    if (!kind || id == null) { b.hidden = true; b.onclick = null; setPitchButton(null); return; }
     b.hidden = false;
     b.title = 'کپی لینک مستقیم ' + (label || '') + ' — با بازشدن لینک، همین نقشه و بازرس باز می‌شود';
     b.onclick = function () {
@@ -2887,7 +3068,848 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 18) راه‌اندازی — نسخه ۴: بارگذاری دو موجی موازی
+   * 17.7) v5 — شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) و مخروط ویوی شمالی
+   * ------------------------------------------------------------------ */
+  var NORTH_HALF_ANGLE = 28;   // درجه از شمال واقعی (ساعت‌گرد)
+  var NORTH_REACH = 250;       // متر
+  var AVG_UNIT_M2 = { R: 120, M: 95, S: 110, G: 110 };
+
+  function destPoint(lon, lat, brgDeg, distM) {
+    var ER = 6378137, d = distM / ER, th = brgDeg * Math.PI / 180;
+    var p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
+    var p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(th));
+    var l2 = l1 + Math.atan2(Math.sin(th) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+    return [l2 * 180 / Math.PI, p2 * 180 / Math.PI];
+  }
+  function bearingDist(lon0, lat0, lon, lat) {
+    var kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+    var dx = (lon - lon0) * kx, dy = (lat - lat0) * ky;
+    return { dist: Math.sqrt(dx * dx + dy * dy), brg: Math.atan2(dx, dy) * 180 / Math.PI };
+  }
+  function ringCentroidOf(ring) {
+    var a = 0, cx = 0, cy = 0, n = ring.length;
+    if (n > 1 && ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1]) n--;
+    if (n < 3) return [ring[0][0], ring[0][1]];
+    for (var i = 0, j = n - 1; i < n; j = i++) {
+      var x0 = ring[j][0], y0 = ring[j][1], x1 = ring[i][0], y1 = ring[i][1];
+      var f = x0 * y1 - x1 * y0; a += f; cx += (x0 + x1) * f; cy += (y0 + y1) * f;
+    }
+    if (Math.abs(a) < 1e-16) return [ring[0][0], ring[0][1]];
+    return [cx / (3 * a), cy / (3 * a)];
+  }
+  function scaleRing(ring, anchor, s) {
+    return ring.map(function (p) { return [anchor[0] + (p[0] - anchor[0]) * s, anchor[1] + (p[1] - anchor[1]) * s]; });
+  }
+  function polyOuter(g) {
+    if (!g) return null;
+    if (g.type === 'Polygon') return g.coordinates[0];
+    if (g.type === 'MultiPolygon') return g.coordinates[0][0];
+    return null;
+  }
+  function pointInRing(lon, lat, ring) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function synthParcelRect(i) {
+    var w = P.attr.width[i] || Math.sqrt(P.attr.area[i] || 100), d = P.attr.depth[i] || w;
+    var kx = 111320 * Math.cos(P.cy[i] * Math.PI / 180), ky = 110540;
+    var hw = w / 2 / kx, hd = d / 2 / ky, cx = P.cx[i], cy = P.cy[i];
+    return { _synth: true, type: 'Polygon', coordinates: [[[cx - hw, cy - hd], [cx + hw, cy - hd], [cx + hw, cy + hd], [cx - hw, cy + hd], [cx - hw, cy - hd]]] };
+  }
+  function getParcelPolygonEx(i) {
+    try {
+      if (map && map.getSource('parcels')) {
+        var fs = map.querySourceFeatures('parcels', { sourceLayer: 'parcels' });
+        for (var k = 0; k < fs.length; k++) {
+          var f = fs[k];
+          if (f.id === i && f.geometry && f.geometry.coordinates) {
+            var r = polyOuter(f.geometry);
+            if (r && r.length >= 4) return { geom: f.geometry, exact: true };
+          }
+        }
+      }
+    } catch (e) { }
+    return { geom: synthParcelRect(i), exact: false };
+  }
+  function getParcelPolygon(i) { return getParcelPolygonEx(i).geom; }
+  function clusterDominantRule(c) {
+    var a = P.attr, rule = null;
+    for (var k = 0; k < c.members.length; k++) {
+      var m = c.members[k];
+      if (CORE.zoningRules[a.zc[m]].code === c.zcode) { rule = CORE.zoningRules[a.zc[m]]; break; }
+    }
+    if (!rule) rule = CORE.zoningRules[a.zc[c.members[0]]];
+    return rule;
+  }
+  function buildingsInside(ring) {
+    var out = [];
+    if (!B || !ring) return out;
+    var a = B.attr;
+    var minx = 999, miny = 999, maxx = -999, maxy = -999;
+    for (var k = 0; k < ring.length; k++) { var p = ring[k]; if (p[0] < minx) minx = p[0]; if (p[0] > maxx) maxx = p[0]; if (p[1] < miny) miny = p[1]; if (p[1] > maxy) maxy = p[1]; }
+    for (var i = 0; i < B.n; i++) {
+      var lon = a.clon[i], lat = a.clat[i];
+      if (lon < minx || lon > maxx || lat < miny || lat > maxy) continue;
+      if (pointInRing(lon, lat, ring)) out.push(i);
+    }
+    return out;
+  }
+  function existingStatsForRing(ring) {
+    var ids = buildingsInside(ring), footprint = 0, gross = 0, maxH = 0, maxFl = 0;
+    if (B) {
+      var ba = B.attr;
+      for (var k = 0; k < ids.length; k++) {
+        var bi = ids[k];
+        footprint += ba.area[bi] || 0;
+        gross += (ba.area[bi] || 0) * (ba.floors[bi] || 0);
+        if ((ba.height[bi] || 0) > maxH) { maxH = ba.height[bi] || 0; maxFl = ba.floors[bi] || 0; }
+      }
+    }
+    return { n: ids.length, ids: ids, footprint: footprint, gross: gross, maxH: maxH, maxFloors: maxFl };
+  }
+  function simAvgUnit(rule) { return AVG_UNIT_M2[rule && rule.group] || 110; }
+  function simMetrics(s) {
+    var floors = Math.max(1, s.floors);
+    var h = 4.5 + Math.max(0, floors - 1) * 3.2;
+    var footprint = s.area * (s.occ / 100);
+    var gross = footprint * floors;
+    var unit = simAvgUnit(s.rule);
+    return { floors: floors, height: h, footprint: footprint, gross: gross, unit: unit, units: Math.round(gross / unit) };
+  }
+  function initSim(kind, id) {
+    clearSim();
+    if (!map || !P) return;
+    var rule, area, center, geom, exact = true, hoodName = '';
+    if (kind === 'parcel') {
+      if (!(id >= 0 && id < P.n)) return;
+      var a = P.attr;
+      rule = CORE.zoningRules[a.zc[id]];
+      area = a.area[id];
+      center = [P.cx[id], P.cy[id]];
+      var gx = getParcelPolygonEx(id);
+      geom = gx.geom; exact = gx.exact;
+      hoodName = CORE.hoodDict[a.hood[id]] || '';
+    } else {
+      var c = AGG && AGG.clusters[id]; if (!c) return;
+      rule = clusterDominantRule(c);
+      area = c.area;
+      geom = c.geom;
+      center = [c.lon, c.lat];
+      hoodName = c.hood;
+    }
+    var ring = polyOuter(geom);
+    if (!ring || ring.length < 4) { geom = synthParcelRect(kind === 'parcel' ? id : 0); exact = false; ring = polyOuter(geom); }
+    var anchor = kind === 'parcel' ? [P.cx[id], P.cy[id]] : ringCentroidOf(ring);
+    var baseFloors = clamp(Math.round(rule.floors || 5), 1, 18);
+    var sliderMax = Math.min(baseFloors + 2, 20);
+    var occ = clamp(+rule.occ || 50, 1, 90);
+    state.sim = {
+      kind: kind, id: id, hood: hoodName, rule: rule,
+      on: false, before: false, cone: false,
+      floors: baseFloors, baseFloors: baseFloors, sliderMin: 1, sliderMax: sliderMax,
+      occ: occ, area: area, center: anchor, ring: ring, geom: geom, exact: exact,
+      beforeStats: existingStatsForRing(ring), north: null, animId: 0, animToken: 0,
+      hidOn: false
+    };
+  }
+  /* در نمای «بعد»، بناهای موجود داخل محدوده (که تخریب می‌شوند) از لایه سه‌بعدی فیلتر می‌شوند تا حجم پیشنهادی واضح دیده شود */
+  function applyGhostBuildingFilter(ids, hide) {
+    if (!map || !map.getLayer('buildings-3d')) return;
+    try {
+      if (hide && ids && ids.length) map.setFilter('buildings-3d', ['!', ['in', ['id'], ['literal', ids]]]);
+      else map.setFilter('buildings-3d', null);
+    } catch (e) { console.warn('ghost building filter', e); }
+  }
+  function syncGhostBuildingFilter() {
+    var s = state.sim;
+    if (!s) { document.body.classList.remove('sim-after'); return; }
+    var want = s.on && !s.before;
+    document.body.classList.toggle('sim-after', !!want);
+    var ids = (s.beforeStats && s.beforeStats.ids) || [];
+    if (want) { applyGhostBuildingFilter(ids, true); s.hidOn = true; }
+    else if (s.hidOn) { applyGhostBuildingFilter(ids, false); s.hidOn = false; }
+  }
+  function clearSim() {
+    var s = state.sim;
+    if (s) {
+      if (s.animId) { try { cancelAnimationFrame(s.animId); } catch (e) { } s.animId = 0; }
+      s.animToken = (s.animToken || 0) + 1;
+      if (s.hidOn) applyGhostBuildingFilter(null, false);
+    }
+    state.sim = null;
+    document.body.classList.remove('sim-after');
+    try {
+      if (map && map.getSource('ghost')) map.getSource('ghost').setData(EMPTY_FC);
+      if (map && map.getSource('north-cone')) map.getSource('north-cone').setData(EMPTY_FC);
+    } catch (e) { }
+  }
+  function simSectionHtml() {
+    var s = state.sim; if (!s) return '';
+    return '<div class="sec sim-sec" id="sim-sec">' +
+      '<div class="sec-title">شبیه‌سازی ساخت ۳ بعدی<small>قبل / بعد — مدل‌سازی حجمی (Massing)</small></div>' +
+      '<div class="sim-card">' +
+      '<div class="sim-head">' +
+      '<button type="button" class="sim-toggle" id="sim-toggle" role="switch" aria-checked="false"><span class="sim-sw" aria-hidden="true"></span>شبیه‌سازی روی نقشه</button>' +
+      '<button type="button" class="sim-ba" id="sim-ba" disabled title="تبدیل سریع بین وضعیت موجود و حجم پیشنهادی">نما: <b id="sim-ba-lbl">بعد (پیشنهاد)</b></button>' +
+      '</div>' +
+      '<div class="sim-slider-row">' +
+      '<label for="sim-floors">طبقات پیشنهادی: <b id="sim-floors-val"></b></label>' +
+      '<input id="sim-floors" type="range" min="' + s.sliderMin + '" max="' + s.sliderMax + '" step="1" value="' + s.floors + '" disabled>' +
+      '<div class="sim-scale"><span>۱</span><span class="sim-zoning-note">طبقات پایه پهنه ' + fmt(s.baseFloors) + ' · اسلایدر تا سقف +۲ (' + fmt(s.sliderMax) + ')</span><span>' + fmt(s.sliderMax) + '</span></div>' +
+      '</div>' +
+      '<div class="kv-grid sim-metrics" id="sim-metrics"></div>' +
+      '<div class="sim-delta" id="sim-delta"></div>' +
+      '<div class="sim-north">' +
+      '<label class="sim-north-tgl disabled" id="sim-north-lbl"><input type="checkbox" id="sim-cone" disabled><span>مخروط ویوی شمالی (البرز) <small>زاویه ±۲۸° از شمال واقعی · برد ۲۵۰ متر — پس از فعال‌سازی شبیه‌سازی فعال می‌شود</small></span></label>' +
+      '<div class="north-out" id="sim-north-out"></div>' +
+      '</div>' +
+      '</div>' +
+      '<div class="calc-foot">مدل حجمی (Massing) نمایشی است: سطح پلان بر پایه سطح اشغال برآوردی پهنه ' + esc(s.rule.code) + ' (' + fmt(s.occ) + '٪) و ارتفاع هر طبقه ۳٫۲ متر + ۴٫۵ متر پایه فرض شده؛ عقب‌نشینی طبقات بالا (پلکانی) نمایشی است و در متراژ اثر ندارد. ' +
+      'این ارقام «برآورد تحلیلی» است، نه مجوز ساخت؛ دستور نقشه شهرداری و ضوابط دقیق پهنه لازم است.</div>' +
+      '</div>';
+  }
+  function refreshNorth(s) {
+    if (!s) return null;
+    if (!s.cone || !s.on) { s.north = null; return null; }
+    if (!B || !s.center) { s.north = null; return null; }
+    var lon0 = s.center[0], lat0 = s.center[1], m = simMetrics(s), H = m.height;
+    var ba = B.attr, total = 0, taller = 0, top = null, obst = null;
+    var own = {};
+    ((s.beforeStats && s.beforeStats.ids) || []).forEach(function (x) { own[x] = 1; });
+    for (var i = 0; i < B.n; i++) {
+      if (own[i]) continue; // بناهای داخل محدوده پروژه (تخریب‌شدنی) مانع محسوب نمی‌شوند
+      var bd = bearingDist(lon0, lat0, ba.clon[i], ba.clat[i]);
+      if (bd.dist < 0.5 || bd.dist > NORTH_REACH) continue;
+      if (Math.abs(bd.brg) > NORTH_HALF_ANGLE) continue;
+      var h = ba.height[i] || 0;
+      total++;
+      if (h >= H) taller++;
+      var cand = { i: i, dist: bd.dist, brg: bd.brg, h: h, floors: ba.floors[i] || 0 };
+      if (!top || h > top.h || (h === top.h && bd.dist < top.dist)) top = cand;
+      var eye = H * 0.55;
+      cand.ang = Math.atan2(h - eye, Math.max(5, bd.dist)) * 180 / Math.PI;
+      if (!obst || cand.ang > obst.ang) obst = cand;
+    }
+    var reach = top ? top.h / H : 0;
+    var status = !top ? 'open' : (reach >= 1 ? 'blocked' : (reach >= 0.5 ? 'half' : 'open'));
+    s.north = { status: status, total: total, taller: taller, top: top, obst: obst, reach: reach, H: H };
+    return s.north;
+  }
+  function northHtml(s) {
+    var n = s.north; if (!n) return '';
+    var labels = { open: 'آزاد', half: 'نیمه‌محدود', blocked: 'محدود' };
+    var pct = n.top ? Math.round(n.reach * 100) : 0;
+    var h = '<div class="north-verdict"><span class="north-chip ' + n.status + '">● ' + labels[n.status] + '</span>' +
+      '<span class="north-reach">' + (n.top ? ('بلندترین مانع داخل مخروط: <b>' + fmt(pct) + '٪</b> ارتفاع پروژه') : 'هیچ بنایی در مخروط ثبت نشده') + '</span></div>';
+    if (n.top) {
+      var t = n.top;
+      h += '<div class="north-grid">' +
+        '<div class="kv"><span>بلندترین ساختار داخل مخروط</span><b>' + fmt(t.h) + ' <small>متر</small> · ' + fmt(t.floors) + ' <small>طبقه</small></b></div>' +
+        '<div class="kv"><span>فاصله · آزیموت از شمال</span><b>' + fmt(t.dist) + ' <small>متر</small> · <span dir="ltr">' + fmt(Math.round(t.brg)) + '°</span></b></div>' +
+        '<div class="kv"><span>بناهای ثبت‌شده داخل مخروط</span><b>' + fmt(n.total) + ' <small>بنا</small></b></div>' +
+        '<div class="kv"><span>بناهای بلندتر یا هم‌ارتفاع پروژه</span><b>' + fmt(n.taller) + ' <small>بنا</small></b></div>' +
+        '</div>';
+    }
+    h += '<div class="north-note">مبتنی بر ارتفاع‌های برآوردی لایه ساختمان‌های ۱۴۰۲ — نیازمند بررسی میدانی. معیار: بلندترین بنای ثبت‌شده در مخروط ±۲۸° شمالی تا ۲۵۰ متر؛ «آزاد» اگر ارتفاع مانع کمتر از ۵۰٪، «نیمه‌محدود» ۵۰ تا ۱۰۰٪، «محدود» بیشتر یا مساوی ۱۰۰٪ ارتفاع پروژه باشد. بناهای داخل محدوده خودِ پروژه (که در سناریوی ساخت تخریب می‌شوند) از بررسی خارج شده‌اند؛ برج‌های شاخص و بناهای ثبت‌نشده در این بررسی لحاظ نشده‌اند.</div>';
+    return h;
+  }
+  function signedDelta(d, unitTxt) {
+    var ad = Math.abs(d);
+    if (ad < 0.5) return { txt: 'بدون تغییر', cls: 'delta-zero' };
+    return { txt: (d > 0 ? '+' : '−') + fmt(ad) + (unitTxt ? ' ' + unitTxt : ''), cls: d > 0 ? 'delta-up' : 'delta-down' };
+  }
+  function renderSimPanel() {
+    var s = state.sim; if (!s) return;
+    var m = simMetrics(s);
+    var setTxt = function (id, txt) { var e = $(id); if (e) e.textContent = txt; };
+    setTxt('sim-floors-val', fmt(s.floors) + ' طبقه');
+    var t = $('sim-toggle'); if (t) { t.classList.toggle('on', s.on); t.setAttribute('aria-checked', s.on ? 'true' : 'false'); }
+    var sl = $('sim-floors'); if (sl) { sl.disabled = !s.on; sl.value = s.floors; }
+    var ba = $('sim-ba'); if (ba) { ba.disabled = !s.on; ba.classList.toggle('before', s.before); }
+    setTxt('sim-ba-lbl', s.before ? 'قبل (موجود)' : 'بعد (پیشنهاد)');
+    var cc = $('sim-cone'); if (cc) { cc.disabled = !s.on; cc.checked = !!s.cone; }
+    var nl = $('sim-north-lbl'); if (nl) nl.classList.toggle('disabled', !s.on);
+    var met = $('sim-metrics');
+    if (met) {
+      met.innerHTML =
+        '<div class="kv hl"><span>ارتفاع برآوردی</span><b>' + fmt(m.height, 1) + ' <small>متر</small></b></div>' +
+        '<div class="kv hl"><span>زیربنای کل برآوردی</span><b>' + fmt(m.gross) + ' <small>م²</small></b></div>' +
+        '<div class="kv"><span>سطح اشغال پلان (' + fmt(s.occ) + '٪)</span><b>' + fmt(m.footprint) + ' <small>م²</small></b></div>' +
+        '<div class="kv"><span>تعداد واحد تقریبی</span><b>≈ ' + fmt(m.units) + ' <small>واحد</small></b></div>';
+    }
+    var del = $('sim-delta');
+    if (del) {
+      var b = s.beforeStats || { n: 0, footprint: 0, gross: 0, maxH: 0, maxFloors: 0 };
+      var bUnits = b.gross > 0 ? Math.round(b.gross / m.unit) : 0;
+      var dH = signedDelta(m.height - (b.maxH || 0), 'م');
+      var dF = signedDelta(m.footprint - (b.footprint || 0), 'م²');
+      var dG = signedDelta(m.gross - (b.gross || 0), 'م²');
+      var dU = signedDelta(m.units - bUnits, 'واحد');
+      var dh = '<div class="sim-delta-head"><span>مقایسه قبل / بعد</span><small>قبل = لایه ساختمان‌های ۱۴۰۲ · بعد = شبیه‌سازی</small></div>' +
+        '<table><thead><tr><th>شاخص</th><th>قبل (موجود)</th><th>بعد (پیشنهاد)</th><th>تغییر</th></tr></thead><tbody>' +
+        '<tr><td>ارتفاع برآوردی</td><td>' + (b.maxH > 0 ? fmt(b.maxH) + ' م' : '—') + '</td><td class="after-v">' + fmt(m.height, 1) + ' م</td><td class="' + dH.cls + '">' + dH.txt + '</td></tr>' +
+        '<tr><td>سطح اشغال پلان</td><td>' + fmt(b.footprint) + ' م²</td><td class="after-v">' + fmt(m.footprint) + ' م²</td><td class="' + dF.cls + '">' + dF.txt + '</td></tr>' +
+        '<tr><td>زیربنای کل برآوردی</td><td>' + fmt(b.gross) + ' م²</td><td class="after-v">' + fmt(m.gross) + ' م²</td><td class="' + dG.cls + '">' + dG.txt + '</td></tr>' +
+        '<tr><td>تعداد واحد تقریبی</td><td>' + (bUnits > 0 ? fmt(bUnits) + ' واحد' : '—') + '</td><td class="after-v">≈ ' + fmt(m.units) + ' واحد</td><td class="' + dU.cls + '">' + dU.txt + '</td></tr>' +
+        '</tbody></table>' +
+        '<div class="sim-delta-foot">ساختمان‌های داخل محدوده در لایه ۱۴۰۲: <b>' + fmt(b.n) + '</b> بنا' + (b.maxH > 0 ? (' · بلندترین بنا ' + fmt(b.maxH) + ' متر / ' + fmt(b.maxFloors) + ' طبقه (ارتفاع تخمینی لایه)') : '') +
+        ' · تعداد واحد «قبل» و «بعد» با فرض میانگین ' + fmt(m.unit) + ' م² برای هر واحد محاسبه شده — برآورد است.' +
+        ((b.ids && b.ids.length) ? ' <br>در نمای «بعد»، بناهای موجود داخل محدوده (که تخریب می‌شوند) از نمای سه‌بعدی پنهان می‌شوند تا حجم پیشنهادی جایگزین واضح دیده شود؛ در نمای «قبل» همان بناها دیده می‌شوند.' : '') +
+        (s.occ < 18 ? ' <br>سطح اشغال این پهنه بسیار کم است؛ پلن نمایشی روی نقشه برای دیده‌شدن حداقل ۱۸٪ مقیاس شده (متراژها بر اساس سطح اشغال واقعی پهنه است).' : '') +
+        (s.exact ? '' : ' <br>هندسه دقیق کاشی هنوز در دسترس نیست؛ پلان نمایشی از روی بر×عمق ساخته شده و با بارگذاری کاشی به‌روز می‌شود.') +
+        (b.maxH > m.height + 0.05 ? ' <br><b>توجه:</b> ارتفاع تخمینی بنای موجود (' + fmt(b.maxH) + ' م) از ارتفاع پیشنهادی این اسلایدر بیشتر است — لایه ۱۴۰۲ ارتفاع دقیق ندارد؛ ضابطه واقعی با دستور نقشه شهرداری و بازدید میدانی روشن می‌شود.' : '') +
+        '</div>';
+      del.innerHTML = dh;
+    }
+    var no = $('sim-north-out');
+    if (no) no.innerHTML = (s.cone && s.on) ? northHtml(s) : '';
+  }
+  function buildGhostFC(s, grow) {
+    var m = simMetrics(s);
+    var occScale = Math.sqrt(clamp(s.occ, 18, 82) / 100);
+    var baseRing = scaleRing(s.ring, s.center, occScale);
+    var anchor = s.center, floors = s.floors, H = m.height;
+    function fh(nFl) { return 4.5 + Math.max(0, nFl - 1) * 3.2; }
+    var feats = [];
+    function push(ring2, b, h, tier) {
+      var bs = b * grow, hs = h * grow;
+      if (hs <= bs + 0.02) hs = bs + 0.02;
+      feats.push({ type: 'Feature', properties: { tier: tier, b: bs, h: hs }, geometry: { type: 'Polygon', coordinates: [ring2] } });
+    }
+    var bands = [];
+    if (floors <= 2) {
+      push(baseRing, 0, H, 0);
+      for (var b1 = 1; b1 < floors; b1++) bands.push({ lvl: fh(b1 + 1), ring: baseRing });
+    } else if (floors <= 4) {
+      var pf = floors - 1, hp = fh(pf);
+      var rTop = scaleRing(baseRing, anchor, 0.84);
+      push(baseRing, 0, hp, 0);
+      push(rTop, hp, H, 1);
+      for (var b2 = 1; b2 <= floors; b2++) bands.push({ lvl: fh(b2 + 1), ring: b2 >= pf ? rTop : baseRing });
+    } else {
+      var pf2 = 2, hp2 = fh(pf2);
+      var midF = pf2 + Math.ceil((floors - pf2) / 2);
+      var hm = fh(midF);
+      var rMid = scaleRing(baseRing, anchor, 0.90), rTop2 = scaleRing(baseRing, anchor, 0.78);
+      push(baseRing, 0, hp2, 0);
+      push(rMid, hp2, hm, 1);
+      push(rTop2, hm, H, 2);
+      for (var b3 = 1; b3 <= floors; b3++) bands.push({ lvl: fh(b3 + 1), ring: b3 >= midF ? rTop2 : (b3 >= pf2 ? rMid : baseRing) });
+    }
+    /* خطوط طبقه: نوارهای نازک افقی ۰٫۲۸ متری که مثل لبه سقف هر طبقه بیرون می‌زنند */
+    bands.forEach(function (bd) {
+      if (bd.lvl >= H - 0.4) return;
+      var r = scaleRing(bd.ring, s.center, 1.012);
+      var bs = bd.lvl * grow, hs = (bd.lvl + 0.28) * grow;
+      if (hs <= bs + 0.02) hs = bs + 0.02;
+      feats.push({ type: 'Feature', properties: { tier: 3, b: bs, h: hs }, geometry: { type: 'Polygon', coordinates: [r] } });
+    });
+    return { type: 'FeatureCollection', features: feats };
+  }
+  function renderGhost(animate) {
+    var s = state.sim;
+    if (!map || !map.getSource('ghost')) return;
+    if (!s || !s.on || s.before) {
+      try { map.getSource('ghost').setData(EMPTY_FC); } catch (e) { }
+      return;
+    }
+    var token = ++s.animToken;
+    if (s.animId) { try { cancelAnimationFrame(s.animId); } catch (e) { } s.animId = 0; }
+    if (!animate) { try { map.getSource('ghost').setData(buildGhostFC(s, 1)); } catch (e) { } return; }
+    var t0 = performance.now(), dur = 640;
+    function step(now) {
+      if (!state.sim || state.sim !== s || token !== s.animToken) return;
+      var p = clamp((now - t0) / dur, 0, 1);
+      var e = 1 - Math.pow(1 - p, 3);
+      try { map.getSource('ghost').setData(buildGhostFC(s, Math.max(0.03, e))); } catch (err) { }
+      if (p < 1) s.animId = requestAnimationFrame(step);
+      else { s.animId = 0; try { map.getSource('ghost').setData(buildGhostFC(s, 1)); } catch (err) { } }
+    }
+    s.animId = requestAnimationFrame(step);
+  }
+  function drawNorthCone(s) {
+    if (!map || !map.getSource('north-cone')) return;
+    if (!s || !s.cone || !s.on || !s.center) { try { map.getSource('north-cone').setData(EMPTY_FC); } catch (e) { } return; }
+    var lon0 = s.center[0], lat0 = s.center[1], pts = [[lon0, lat0]];
+    var N = 30;
+    for (var k = 0; k <= N; k++) {
+      var b = -NORTH_HALF_ANGLE + (2 * NORTH_HALF_ANGLE) * k / N;
+      pts.push(destPoint(lon0, lat0, b, NORTH_REACH));
+    }
+    pts.push([lon0, lat0]);
+    var tip = destPoint(lon0, lat0, 0, NORTH_REACH);
+    try {
+      map.getSource('north-cone').setData({ type: 'FeatureCollection', features: [
+        { type: 'Feature', properties: { part: 'cone' }, geometry: { type: 'Polygon', coordinates: [pts] } },
+        { type: 'Feature', properties: { part: 'axis' }, geometry: { type: 'LineString', coordinates: [[lon0, lat0], tip] } }
+      ] });
+    } catch (e) { }
+  }
+  function setSimOn(on) {
+    var s = state.sim; if (!s) return;
+    if (on) tryUpgradeSimPolygon();
+    s.on = !!on;
+    if (!s.on) {
+      s.before = false; s.cone = false; s.north = null;
+      if (s.animId) { try { cancelAnimationFrame(s.animId); } catch (e) { } s.animId = 0; }
+      s.animToken = (s.animToken || 0) + 1;
+      try { map.getSource('ghost').setData(EMPTY_FC); map.getSource('north-cone').setData(EMPTY_FC); } catch (e) { }
+    } else {
+      renderGhost(true);
+      try {
+        map.easeTo({ center: [s.center[0], s.center[1]], zoom: Math.max(map.getZoom(), 18.0), pitch: 58, bearing: map.getBearing() + 14, padding: viewPadding(), duration: 950, essential: true });
+      } catch (e) { }
+    }
+    syncGhostBuildingFilter();
+    renderSimPanel();
+  }
+  function setSimFloors(v) {
+    var s = state.sim; if (!s) return;
+    s.floors = clamp(Math.round(+v || s.baseFloors), s.sliderMin, s.sliderMax);
+    if (s.on) renderGhost(true);
+    refreshNorth(s); drawNorthCone(s);
+    renderSimPanel();
+  }
+  function setSimCone(on) {
+    var s = state.sim; if (!s) return;
+    s.cone = !!on && s.on;
+    if (s.cone) { refreshNorth(s); drawNorthCone(s); } else { s.north = null; drawNorthCone(s); }
+    renderSimPanel();
+  }
+  function setSimBefore(b) {
+    var s = state.sim; if (!s || !s.on) return;
+    s.before = !!b;
+    syncGhostBuildingFilter();
+    renderGhost(!s.before);
+    renderSimPanel();
+  }
+  function tryUpgradeSimPolygon() {
+    var s = state.sim;
+    if (!s || s.exact || s.kind !== 'parcel' || !map) return;
+    try {
+      var fs = map.querySourceFeatures('parcels', { sourceLayer: 'parcels' });
+      for (var k = 0; k < fs.length; k++) {
+        var f = fs[k];
+        if (f.id !== s.id || !f.geometry || !f.geometry.coordinates) continue;
+        var ring = polyOuter(f.geometry);
+        if (!ring || ring.length < 4) continue;
+        s.hidOn = false;
+        s.geom = f.geometry; s.ring = ring; s.exact = true;
+        s.beforeStats = existingStatsForRing(ring);
+        syncGhostBuildingFilter();
+        if (s.on && !s.before) renderGhost(false);
+        if (s.cone && s.on) { refreshNorth(s); drawNorthCone(s); }
+        renderSimPanel();
+        return;
+      }
+    } catch (e) { }
+  }
+  function wireSim() {
+    var s = state.sim; if (!s) return;
+    var tgl = $('sim-toggle');
+    if (tgl) tgl.addEventListener('click', function () { setSimOn(!s.on); });
+    var ba = $('sim-ba');
+    if (ba) ba.addEventListener('click', function () { if (s.on) setSimBefore(!s.before); });
+    var sl = $('sim-floors');
+    if (sl) sl.addEventListener('input', function () { setSimFloors(+sl.value); });
+    var cc = $('sim-cone');
+    if (cc) cc.addEventListener('change', function () { setSimCone(cc.checked); });
+    renderSimPanel();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 17.75) v5 — شاخص سهولت معامله (Deal Ease / Friction Score)
+   *   ۰٫۳۵×سهولت مالکیت + ۰٫۲۰×دسترسی به معبر + ۰٫۲۰×نظم و هندسه + ۰٫۲۵×سهولت تخریب/وضعیت ساخت
+   * ------------------------------------------------------------------ */
+  function dealEaseCompute(parts) {
+    return Math.round((0.35 * parts.own + 0.20 * parts.access + 0.20 * parts.geom + 0.25 * parts.built) * 10) / 10;
+  }
+  function parcelDealEase(i) {
+    var a = P.attr;
+    var parts = { own: 100, access: a.sX[i], geom: a.sG[i], built: a.sT[i] };
+    return { type: 'parcel', parts: parts, score: dealEaseCompute(parts), owners: 1, coverage: a.coverage[i] };
+  }
+  function aggDealEase(ci) {
+    var c = AGG.clusters[ci], s = c.sub;
+    var parts = { own: s.owners, access: s.access, geom: s.regular, built: s.teardown };
+    return { type: 'aggregation', parts: parts, score: dealEaseCompute(parts), owners: c.owners, coverage: aggBuiltStatus(c).avg || 0 };
+  }
+  function dealEaseClass(score) { return score >= 80 ? '' : (score >= 65 ? 'mid' : 'low'); }
+  function dealEaseLabel(score) {
+    if (score >= 80) return 'روان — موانع معامله کم';
+    if (score >= 65) return 'متوسط — چند مانع قابل مدیریت';
+    if (score >= 50) return 'چالش‌دار — نیازمند برنامه‌ریزی';
+    return 'سخت — موانع متعدد';
+  }
+  function ownerEaseLabel(n) { return n <= 1 ? 'یک پلاک (فرض ۱ مالک)' : (fmt(n) + ' مالک/معامله (حداقل)'); }
+  function dealEaseSectionHtml(de, extra) {
+    var p = de.parts;
+    var rows = [
+      { l: 'سهولت مالکیت', w: '۳۵٪', v: p.own, c: '#fbbf24', note: extra.ownersNote },
+      { l: 'دسترسی به معبر', w: '۲۰٪', v: p.access, c: '#fb923c', note: extra.roadNote },
+      { l: 'نظم و هندسه', w: '۲۰٪', v: p.geom, c: '#a78bfa', note: 'فشردگی، پرشدگی مستطیل محیطی و نسبت بر/عمق (زیرشاخه هندسه موتور امتیازدهی)' },
+      { l: 'سهولت تخریب / وضعیت ساخت', w: '۲۵٪', v: p.built, c: '#fb7185', note: 'هرچه پوشش بنای فعلی کمتر باشد، تخریب و نوسازی روان‌تر است (پوشش فعلی: ' + fmt(de.coverage) + '٪)' }
+    ];
+    var h = '<div class="sec ease-sec" id="ease-sec"><div class="sec-title">شاخص سهولت معامله<small>Deal Ease · ۰ تا ۱۰۰ — موانع کمتر، معامله روان‌تر</small></div><div class="ease-card">' +
+      '<div class="ease-head"><div class="ease-score ' + dealEaseClass(de.score) + '"><b>' + fmt(de.score, 1) + '</b><small>/۱۰۰</small></div>' +
+      '<div class="ease-head-txt"><b>' + dealEaseLabel(de.score) + '</b><span>ترکیب وزن‌دار ۴ عامل موانع معامله برای ' + (de.type === 'parcel' ? 'این تک‌پلاک' : 'این بسته تجمیعی') + ' · تعداد مالک احتمالی: ' + ownerEaseLabel(de.owners) + '</span></div></div>' +
+      '<div class="ease-parts">';
+    rows.forEach(function (r) {
+      h += '<div class="ease-part" title="' + esc(r.note) + '">' +
+        '<span class="ease-part-lbl"><b>' + r.l + '</b> <small>' + r.w + '</small></span>' +
+        '<span class="ease-part-track"><i style="width:' + clamp(r.v, 0, 100) + '%;background:' + r.c + '"></i></span>' +
+        '<span class="ease-part-val">' + fmt(r.v) + '</span></div>';
+    });
+    h += '</div><div class="ease-note"><b>فرمول شفاف:</b> ۰٫۳۵×سهولت مالکیت + ۰٫۲۰×دسترسی به معبر + ۰٫۲۰×نظم و هندسه + ۰٫۲۵×سهولت تخریب/وضعیت ساخت.<br>' +
+      '• ' + esc(extra.ownersNote) + '<br>• ' + esc(extra.roadNote) + '<br>' +
+      '• زیرشاخه‌های دسترسی، هندسه و تخریب از همان موتور امتیازدهی JV گرفته می‌شود تا هم‌مقیاس باشد. این شاخص «برآورد تحلیلی» است و جایگزین استعلام ثبتی و کارشناسی نیست.</div></div></div>';
+    return h;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 17.8) v5 — کارت ارائه گرافیکی PNG (Pitch Card · 1080×1350)
+   * ------------------------------------------------------------------ */
+  var PITCH = { kind: null, id: null, token: 0 };
+  function faDigitsStr(s) { return String(s == null ? '' : s).replace(/\d/g, function (d) { return FA_DIGITS[+d]; }); }
+  function getAdvisor() {
+    try {
+      var j = JSON.parse(localStorage.getItem('zd2_advisor') || '{}');
+      return { name: String(j.name || '').trim(), phone: String(j.phone || '').trim() };
+    } catch (e) { return { name: '', phone: '' }; }
+  }
+  function saveAdvisor(a) { try { localStorage.setItem('zd2_advisor', JSON.stringify({ name: (a.name || '').trim(), phone: (a.phone || '').trim() })); } catch (e) { } }
+  function roundRectPath(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
+  function fillRR(ctx, x, y, w, h, r, fill, stroke, lw) {
+    roundRectPath(ctx, x, y, w, h, r);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+  }
+  function fitCanvasText(ctx, text, maxW) {
+    text = String(text == null ? '' : text);
+    if (ctx.measureText(text).width <= maxW) return text;
+    var t = text;
+    while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    return t.replace(/[\s\u200c]+$/, '') + '…';
+  }
+  function fitFont(ctx, text, maxW, weight, maxSize, minSize) {
+    for (var sz = maxSize; sz >= minSize; sz -= 2) {
+      ctx.font = weight + ' ' + sz + 'px Vazirmatn';
+      if (ctx.measureText(text).width <= maxW) return sz;
+    }
+    ctx.font = weight + ' ' + minSize + 'px Vazirmatn';
+    return minSize;
+  }
+  function ctext(ctx, txt, x, y, opt) {
+    ctx.save();
+    ctx.font = opt.font;
+    ctx.fillStyle = opt.color || '#e9eff9';
+    ctx.textAlign = opt.align || 'right';
+    ctx.textBaseline = opt.baseline || 'alphabetic';
+    ctx.direction = opt.dir || 'rtl';
+    if (opt.maxW) txt = fitCanvasText(ctx, String(txt == null ? '' : txt), opt.maxW);
+    if (opt.shadow) { ctx.shadowColor = opt.shadow; ctx.shadowBlur = opt.blur || 16; }
+    ctx.fillText(String(txt == null ? '' : txt), x, y);
+    ctx.restore();
+  }
+  function pitchData(kind, id) {
+    var advisor = getAdvisor();
+    if (kind === 'parcel') {
+      var a = P.attr, i = id, rule = CORE.zoningRules[a.zc[i]];
+      var hood = CORE.hoodDict[a.hood[i]] || '—', usage = CORE.usageDict[a.usage[i]] || '—';
+      var calc = getCalc(i), o = ZS.calcJV(calc);
+      var sim = (state.sim && state.sim.kind === 'parcel' && state.sim.id === i && state.sim.on) ? state.sim : null;
+      var floors = sim ? sim.floors : calc.floors, occ = sim ? sim.occ : calc.occ;
+      var gross = a.area[i] * occ / 100 * floors;
+      var de = parcelDealEase(i);
+      return {
+        kind: 'parcel', kindLabel: 'قطعه parcel1 · تک‌پلاک',
+        idLabel: faDigitsStr(parcelCode(i)), title: hood, sub: usage + ' · محله ' + hood,
+        area: a.area[i], zoneCode: rule.code, zoneDesc: rule.desc,
+        line2Label: 'بر × عمق (متر)', line2Val: fmt(a.width[i]) + ' × ' + fmt(a.depth[i]),
+        builtTxt: ZS.BUILT_BANDS[P.bs[i]].tag + ' (' + fmt(a.coverage[i]) + '٪ پوشش)',
+        ownersTxt: '۱ مالک احتمالی (یک پلاک)',
+        jv: a.jv[i], jvLabel: 'امتیاز مشارکت', ease: de.score,
+        floors: floors, gross: gross, occ: occ,
+        ownerShare: calc.ownerShare, ownerValue: o.ownerValue, builderValue: o.builderValue,
+        poly: getParcelPolygon(i), center: [P.cx[i], P.cy[i]],
+        url: buildShareUrl('parcel', i), advisor: advisor
+      };
+    }
+    var c = AGG.clusters[id], zrule = clusterDominantRule(c);
+    var calc2 = getAggCalc(id), o2 = ZS.calcJV(calc2);
+    var sim2 = (state.sim && state.sim.kind === 'aggregation' && state.sim.id === id && state.sim.on) ? state.sim : null;
+    var floors2 = sim2 ? sim2.floors : calc2.floors, occ2 = sim2 ? sim2.occ : calc2.occ;
+    var gross2 = c.area * occ2 / 100 * floors2;
+    var de2 = aggDealEase(id), st = aggBuiltStatus(c);
+    return {
+      kind: 'aggregation', kindLabel: 'بسته تجمیعی · ' + fmt(c.n) + ' پلاک هم‌مرز',
+      idLabel: c.id, title: c.hood, sub: 'امتیاز تجمیع ' + fmt(c.score, 1) + ' · جبهه خیابانی ' + fmt(c.frontage) + ' متر',
+      area: c.area, zoneCode: zrule.code, zoneDesc: zrule.desc,
+      line2Label: 'جبهه خیابانی (متر)', line2Val: fmt(c.frontage),
+      builtTxt: st.tag + ' (' + fmt(st.avg || 0) + '٪ پوشش)',
+      ownersTxt: fmt(c.owners) + ' مالک احتمالی (' + fmt(c.n) + ' پلاک)',
+      jv: c.jv, jvLabel: 'امتیاز مشارکت ترکیبی', ease: de2.score,
+      floors: floors2, gross: gross2, occ: occ2,
+      ownerShare: calc2.ownerShare, ownerValue: o2.ownerValue, builderValue: o2.builderValue,
+      poly: c.geom, center: [c.lon, c.lat],
+      url: buildShareUrl('aggregation', id), advisor: advisor
+    };
+  }
+  function drawPitchCard(cv, d) {
+    var ctx = cv.getContext('2d');
+    var W = cv.width, H = cv.height;
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    var bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#060a14'); bg.addColorStop(0.55, '#0a1222'); bg.addColorStop(1, '#070c17');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    var g1 = ctx.createRadialGradient(140, 90, 10, 140, 90, 640);
+    g1.addColorStop(0, 'rgba(56,189,248,.22)'); g1.addColorStop(1, 'rgba(56,189,248,0)');
+    ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+    var g2 = ctx.createRadialGradient(1000, 1300, 10, 1000, 1300, 720);
+    g2.addColorStop(0, 'rgba(245,196,81,.22)'); g2.addColorStop(1, 'rgba(245,196,81,0)');
+    ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(148,163,184,.09)';
+    for (var gx = 40; gx < W; gx += 40) for (var gy = 40; gy < H; gy += 40) { ctx.beginPath(); ctx.arc(gx, gy, 1.1, 0, Math.PI * 2); ctx.fill(); }
+    roundRectPath(ctx, 24, 24, W - 48, H - 48, 30); ctx.strokeStyle = 'rgba(245,196,81,.62)'; ctx.lineWidth = 2.5; ctx.stroke();
+    roundRectPath(ctx, 38, 38, W - 76, H - 76, 22); ctx.strokeStyle = 'rgba(245,196,81,.20)'; ctx.lineWidth = 1.2; ctx.stroke();
+
+    var PX = 64, PR = W - 64, CW = PR - PX;
+    // header
+    ctx.save();
+    ctx.translate(PR - 58, 62); ctx.scale(58 / 64, 58 / 64);
+    roundRectPath(ctx, 0, 0, 64, 64, 15); ctx.fillStyle = 'rgba(245,196,81,.16)'; ctx.fill();
+    ctx.fillStyle = '#f5c451'; ctx.fill(new Path2D('M13 47V17l19 15V17l19 15v15H36V31L16 16v31z'));
+    ctx.restore();
+    ctext(ctx, 'زیلو ۳ بعدی', PR - 74, 100, { font: '800 42px Vazirmatn', color: '#f5c451' });
+    ctext(ctx, 'تحلیل مشارکت در ساخت · منطقه ۱ تهران', PR - 74, 136, { font: '500 22px Vazirmatn', color: '#93a5c0' });
+    var dateStr = '';
+    try { dateStr = faDigitsStr(new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date())); } catch (e) { }
+    if (dateStr) ctext(ctx, dateStr, PX, 100, { font: '600 22px Vazirmatn', color: '#93a5c0', align: 'left', dir: 'rtl' });
+
+    // kind pill
+    ctx.font = '700 22px Vazirmatn';
+    var pillW = ctx.measureText(d.kindLabel).width + 36;
+    fillRR(ctx, PR - pillW, 158, pillW, 40, 20, 'rgba(56,189,248,.16)', 'rgba(56,189,248,.5)', 1.5);
+    ctext(ctx, d.kindLabel, PR - 18, 186, { font: '700 22px Vazirmatn', color: '#7dd3fc' });
+
+    // title
+    var title = d.idLabel + ' · ' + d.title;
+    var tSize = fitFont(ctx, title, CW, 800, 60, 34);
+    ctext(ctx, title, PR, 260, { font: '800 ' + tSize + 'px Vazirmatn', color: '#f8fafc' });
+    ctext(ctx, d.sub, PR, 302, { font: '500 24px Vazirmatn', color: '#93a5c0', maxW: CW });
+
+    // row 2: map + scores
+    var boxY = 330, boxH = 340;
+    var mapX = PX, mapW = 528, scoreX = 612, scoreW = PR - 612;
+    fillRR(ctx, scoreX, boxY, scoreW, boxH, 18, 'rgba(148,163,184,.07)', 'rgba(148,163,184,.22)', 1.5);
+    fillRR(ctx, mapX, boxY, mapW, boxH, 18, 'rgba(148,163,184,.07)', 'rgba(148,163,184,.22)', 1.5);
+
+    // score box
+    ctext(ctx, d.jvLabel, scoreX + scoreW - 24, boxY + 46, { font: '600 21px Vazirmatn', color: '#93a5c0' });
+    ctext(ctx, fmt(d.jv, Math.abs(d.jv - Math.round(d.jv)) > 0.05 ? 1 : 0), scoreX + scoreW - 24, boxY + 138, { font: '800 84px Vazirmatn', color: '#f5c451', shadow: 'rgba(245,196,81,.35)', blur: 18 });
+    ctext(ctx, 'از ۱۰۰', scoreX + scoreW - 24, boxY + 172, { font: '500 19px Vazirmatn', color: '#93a5c0' });
+    ctx.beginPath(); ctx.moveTo(scoreX + 24, boxY + 194); ctx.lineTo(scoreX + scoreW - 24, boxY + 194); ctx.strokeStyle = 'rgba(148,163,184,.22)'; ctx.lineWidth = 1.4; ctx.stroke();
+    ctext(ctx, 'شاخص سهولت معامله', scoreX + scoreW - 24, boxY + 232, { font: '600 20px Vazirmatn', color: '#93a5c0' });
+    ctext(ctx, fmt(d.ease, 1) + ' / ۱۰۰', scoreX + scoreW - 24, boxY + 298, { font: '800 44px Vazirmatn', color: '#2dd4a7' });
+
+    // map box
+    ctext(ctx, 'پلان محدوده (شکل واقعی)', mapX + mapW - 24, boxY + 42, { font: '600 19px Vazirmatn', color: '#93a5c0' });
+    // north arrow
+    (function () {
+      var ax = mapX + 42, ay = boxY + 62;
+      ctx.beginPath(); ctx.moveTo(ax, ay - 20); ctx.lineTo(ax - 10, ay + 8); ctx.lineTo(ax, ay + 2); ctx.lineTo(ax + 10, ay + 8); ctx.closePath();
+      ctx.fillStyle = '#fbbf24'; ctx.fill();
+      ctext(ctx, 'شمال', ax, ay + 30, { font: '600 16px Vazirmatn', color: '#93a5c0', align: 'center' });
+    })();
+    var ring = polyOuter(d.poly);
+    if (ring && ring.length >= 4) {
+      var minLon = 999, maxLon = -999, minLat = 999, maxLat = -999;
+      for (var i = 0; i < ring.length; i++) { var p = ring[i]; if (p[0] < minLon) minLon = p[0]; if (p[0] > maxLon) maxLon = p[0]; if (p[1] < minLat) minLat = p[1]; if (p[1] > maxLat) maxLat = p[1]; }
+      var midLat = (minLat + maxLat) / 2, kx = Math.cos(midLat * Math.PI / 180);
+      var arr = ring.map(function (p) { return [p[0] * kx, p[1]]; });
+      var ax0 = 1e9, ax1 = -1e9, ay0 = 1e9, ay1 = -1e9;
+      arr.forEach(function (p) { if (p[0] < ax0) ax0 = p[0]; if (p[0] > ax1) ax1 = p[0]; if (p[1] < ay0) ay0 = p[1]; if (p[1] > ay1) ay1 = p[1]; });
+      var cx0 = (ax0 + ax1) / 2, cy0 = (ay0 + ay1) / 2;
+      var padL = mapX + 80, padR = mapX + mapW - 34, padT = boxY + 78, padB = boxY + boxH - 54;
+      var sc = Math.min((padR - padL) / Math.max(1e-9, ax1 - ax0), (padB - padT) / Math.max(1e-9, ay1 - ay0));
+      var ccx = (padL + padR) / 2, ccy = (padT + padB) / 2;
+      var toXY = function (p) { return [ccx + (p[0] - cx0) * sc, ccy - (p[1] - cy0) * sc]; };
+      ctx.save();
+      ctx.beginPath();
+      arr.forEach(function (p, k) { var q = toXY(p); if (k === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); });
+      ctx.closePath();
+      var pg = ctx.createLinearGradient(padL, padT, padR, padB);
+      pg.addColorStop(0, 'rgba(56,189,248,.42)'); pg.addColorStop(1, 'rgba(245,196,81,.44)');
+      ctx.fillStyle = pg; ctx.fill();
+      ctx.shadowColor = 'rgba(56,189,248,.85)'; ctx.shadowBlur = 22;
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.5; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.shadowBlur = 0;
+      arr.forEach(function (p, k) {
+        if (k >= arr.length - 1 && Math.abs(p[0] - arr[0][0]) < 1e-12 && Math.abs(p[1] - arr[0][1]) < 1e-12) return;
+        var q = toXY(p);
+        ctx.beginPath(); ctx.arc(q[0], q[1], 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0ea5e9'; ctx.fill(); ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 1.6; ctx.stroke();
+      });
+      ctx.restore();
+    }
+    ctext(ctx, 'مساحت: ' + fmt(d.area) + ' م²', mapX + mapW - 24, boxY + boxH - 20, { font: '800 25px Vazirmatn', color: '#e9eff9' });
+
+    // metrics tiles 3x2
+    var tiles = [
+      { l: 'مساحت', v: fmt(d.area) + ' م²' },
+      { l: 'پهنه ۱۴۰۰', v: d.zoneCode + ' · ' + d.zoneDesc, small: true },
+      { l: d.line2Label, v: d.line2Val + ' م' },
+      { l: 'وضعیت ساخت', v: d.builtTxt, small: true },
+      { l: 'تعداد مالک احتمالی', v: d.ownersTxt, small: true },
+      { l: 'طبقات و زیربنای برآوردی', v: fmt(d.floors) + ' طبقه · ' + fmt(d.gross) + ' م²', small: true, sub: 'سطح اشغال ' + fmt(d.occ) + '٪' }
+    ];
+    var gy0 = 688, tw = (CW - 16) / 2, th = 82, gap = 12;
+    tiles.forEach(function (t, k) {
+      var col = k % 2, row = Math.floor(k / 2);
+      var tx = col === 0 ? PR - tw : PX;
+      var ty = gy0 + row * (th + gap);
+      fillRR(ctx, tx, ty, tw, th, 14, 'rgba(148,163,184,.07)', 'rgba(148,163,184,.2)', 1.4);
+      ctext(ctx, t.l, tx + tw - 22, ty + 29, { font: '500 19px Vazirmatn', color: '#93a5c0' });
+      ctext(ctx, t.v, tx + tw - 22, ty + 66, { font: '800 ' + (t.small ? 27 : 30) + 'px Vazirmatn', color: '#e9eff9', maxW: tw - 40 });
+      if (t.sub) ctext(ctx, t.sub, tx + 22, ty + 29, { font: '500 16px Vazirmatn', color: '#6b7c96', align: 'left' });
+    });
+
+    // JV split band
+    var jvy = 984, jvh = 102;
+    fillRR(ctx, PX, jvy, CW, jvh, 16, 'rgba(245,196,81,.08)', 'rgba(245,196,81,.36)', 1.6);
+    ctext(ctx, 'سهم پیشنهادی مالک (سازنده: مکمل)', PR - 24, jvy + 34, { font: '600 20px Vazirmatn', color: '#f5c451' });
+    var ownTxt = fmt(d.ownerShare) + '٪ · ≈ ' + fmtMoney(d.ownerValue);
+    var bldTxt = fmt(100 - d.ownerShare) + '٪ · ≈ ' + fmtMoney(d.builderValue);
+    var oSz = fitFont(ctx, ownTxt, 430, 800, 31, 19);
+    var bSz = fitFont(ctx, bldTxt, 430, 800, 31, 19);
+    ctext(ctx, ownTxt, PR - 24, jvy + 78, { font: '800 ' + oSz + 'px Vazirmatn', color: '#f8fafc', maxW: 430 });
+    ctext(ctx, 'سهم سازنده', PX + 24, jvy + 34, { font: '600 20px Vazirmatn', color: '#93a5c0', align: 'left' });
+    ctext(ctx, bldTxt, PX + 24, jvy + 78, { font: '800 ' + bSz + 'px Vazirmatn', color: '#e9eff9', align: 'left', maxW: 430 });
+
+    // advisor line
+    var adv = d.advisor || { name: '', phone: '' };
+    if (adv.name) {
+      var line = 'مشاور: ' + adv.name + (adv.phone ? '  ·  ' + faDigitsStr(adv.phone) : '');
+      ctext(ctx, line, PR, 1140, { font: '800 28px Vazirmatn', color: '#f5c451', maxW: CW });
+    } else {
+      ctext(ctx, 'تهیه‌شده با زیلو ۳ بعدی · دستیار تحلیل املاک منطقه ۱ تهران', PR, 1140, { font: '600 23px Vazirmatn', color: '#93a5c0', maxW: CW });
+    }
+
+    // deep link
+    ctext(ctx, 'لینک مستقیم این فرصت (Deep Link):', PR, 1180, { font: '500 19px Vazirmatn', color: '#93a5c0' });
+    fillRR(ctx, PX, 1192, CW, 56, 13, 'rgba(56,189,248,.09)', 'rgba(56,189,248,.34)', 1.5);
+    var usz = 23;
+    ctx.font = '500 ' + usz + 'px Vazirmatn';
+    while (usz > 13 && ctx.measureText(d.url).width > CW - 40) { usz -= 1; ctx.font = '500 ' + usz + 'px Vazirmatn'; }
+    ctext(ctx, d.url, PX + 20, 1229, { font: '500 ' + usz + 'px Vazirmatn', color: '#7dd3fc', align: 'left', dir: 'ltr', maxW: CW - 40 });
+
+    // disclaimer
+    ctext(ctx, 'برآورد تحلیلی — جایگزین دستور نقشه شهرداری تهران، استعلام ثبتی و کارشناسی رسمی نیست.', PR, 1284, { font: '500 19px Vazirmatn', color: '#6b7c96', maxW: CW });
+    ctx.restore();
+  }
+  function openPitch(kind, id) {
+    if (kind === 'parcel' && !(P && id >= 0 && id < P.n)) return;
+    if (kind === 'aggregation' && !(AGG && AGG.clusters[id])) return;
+    PITCH.kind = kind; PITCH.id = id;
+    var m = $('pitch-modal'); if (!m) return;
+    var adv = getAdvisor();
+    var ni = $('pitch-advisor-name'), pi = $('pitch-advisor-phone');
+    if (ni) ni.value = adv.name;
+    if (pi) pi.value = adv.phone;
+    var pt = $('pitch-title');
+    if (pt) pt.textContent = kind === 'parcel' ? ('کارت ارائه · قطعه ' + parcelCode(id)) : ('کارت ارائه · بسته ' + AGG.clusters[id].id + ' · ' + AGG.clusters[id].hood);
+    m.hidden = false;
+    renderPitchCard();
+  }
+  function closePitch() { var m = $('pitch-modal'); if (m) m.hidden = true; PITCH.kind = null; PITCH.id = null; }
+  function renderPitchCard() {
+    if (PITCH.kind == null) return;
+    var token = ++PITCH.token;
+    var cv = $('pitch-canvas'); if (!cv) return;
+    var waits = [];
+    try {
+      if (document.fonts && document.fonts.ready) waits.push(document.fonts.ready);
+      if (document.fonts && document.fonts.load) {
+        ['800 60px Vazirmatn', '700 28px Vazirmatn', '600 22px Vazirmatn', '500 22px Vazirmatn'].forEach(function (f) {
+          waits.push(document.fonts.load(f, 'زیلو ۳ بعدی ۰۱۲۳۴۵۶۷۸۹ Elahieh AGG-001'));
+        });
+      }
+    } catch (e) { }
+    Promise.all(waits).then(function () {
+      if (token !== PITCH.token || PITCH.kind == null) return;
+      try {
+        var d = pitchData(PITCH.kind, PITCH.id);
+        drawPitchCard(cv, d);
+      } catch (e) { console.warn('pitch draw', e); }
+    }, function () {
+      if (token !== PITCH.token || PITCH.kind == null) return;
+      try { drawPitchCard(cv, pitchData(PITCH.kind, PITCH.id)); } catch (e) { console.warn('pitch draw', e); }
+    });
+  }
+  function downloadPitch() {
+    var cv = $('pitch-canvas'); if (!cv || PITCH.kind == null) return;
+    var fname = 'zilo-v5-pitch-' + (PITCH.kind === 'parcel' ? parcelCode(PITCH.id) : AGG.clusters[PITCH.id].id) + '.png';
+    function save(blob) {
+      if (!blob) { toast('ساخت تصویر ناموفق بود'); return; }
+      try {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a'); a.href = url; a.download = fname;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) { } }, 2500);
+        toast('کارت PNG دانلود شد — آماده ارسال در واتس‌اپ');
+      } catch (e) { toast('دانلود ناموفق بود'); }
+    }
+    if (cv.toBlob) cv.toBlob(save, 'image/png');
+    else { try { var a2 = document.createElement('a'); a2.href = cv.toDataURL('image/png'); a2.download = fname; a2.click(); } catch (e) { toast('دانلود ناموفق بود'); } }
+  }
+  function copyPitchSummary() {
+    if (PITCH.kind == null) return;
+    var summary = PITCH.kind === 'parcel' ? buildParcelSummary(PITCH.id) : buildAggSummary(PITCH.id);
+    copyText(summary).then(function (ok) { toast(ok ? 'متن خلاصه کپی شد — آماده ارسال' : 'کپی ناموفق بود'); });
+  }
+  function setPitchButton(kind, id, label) {
+    var b = $('insp-pitch'); if (!b) return;
+    if (!kind || id == null) { b.hidden = true; b.onclick = null; return; }
+    b.hidden = false;
+    b.title = 'ساخت کارت ارائه گرافیکی PNG ' + (label || '') + ' — آماده ارسال در واتس‌اپ';
+    b.onclick = function () { openPitch(kind, id); };
+  }
+  var pitchAdvisorBound = false;
+  function wirePitch() {
+    var m = $('pitch-modal'); if (!m) return;
+    $('pitch-close').addEventListener('click', closePitch);
+    m.addEventListener('click', function (e) { if (e.target === m) closePitch(); });
+    $('pitch-download').addEventListener('click', downloadPitch);
+    $('pitch-copy').addEventListener('click', copyPitchSummary);
+    if (!pitchAdvisorBound) {
+      pitchAdvisorBound = true;
+      var ni = $('pitch-advisor-name'), pi = $('pitch-advisor-phone');
+      var onInput = debounce(function () {
+        saveAdvisor({ name: ni ? ni.value : '', phone: pi ? pi.value : '' });
+        renderPitchCard();
+      }, 180);
+      if (ni) ni.addEventListener('input', onInput);
+      if (pi) pi.addEventListener('input', onInput);
+    }
+  }
+
+
+  /* ------------------------------------------------------------------ *
+   * 18) راه‌اندازی — نسخه ۵: بارگذاری دو موجی موازی
    *    موج ۱ (بلاک‌کنندهٔ نخستین رنگ‌آمیزی): core, towers, tiles_parcels
    *    موج ۲ (پس از نخستین رنگ‌آمیزی، موازی، با نشانگر پیشرفت): parcels, tiles_buildings,
    *          buildings, zoning, parks, roads, tiles_roads, aggregations, dashboard, tours
@@ -2950,6 +3972,7 @@
     if (map && map.getSource('aggregations') && state.aggFC) { try { map.getSource('aggregations').setData(state.aggFC); } catch (e) { } }
     populateAggFilters();
     if (state.drawer === 'opps' && state.oppsTab === 'agg') renderAggs();
+    if (state.drawer === 'shortlist') renderShortlist();
   }
 
   function startPhase2() {
@@ -3097,7 +4120,20 @@
         findParcelByParam: findParcelByParam, findAggByParam: findAggByParam, findTowerByParam: findTowerByParam, findHoodByParam: findHoodByParam,
         get phase2() { return state.phase2; },
         get tilesReady() { return state.tilesReady; },
-        get url() { return location.href; }
+        get url() { return location.href; },
+        // v5 hooks — شبیه‌ساز، سهولت معامله، کارت ارائه، مقایسه و رشد محله‌ها
+        get sim() { return state.sim; },
+        initSim: initSim, clearSim: clearSim, setSimOn: setSimOn, setSimFloors: setSimFloors, setSimCone: setSimCone, setSimBefore: setSimBefore,
+        simMetrics: function () { return state.sim ? simMetrics(state.sim) : null; },
+        simNorth: function () { return state.sim ? state.sim.north : null; },
+        parcelDealEase: parcelDealEase, aggDealEase: aggDealEase, dealEaseCompute: dealEaseCompute,
+        openPitch: openPitch, closePitch: closePitch, pitchData: pitchData, downloadPitch: downloadPitch,
+        setPitchButton: setPitchButton,
+        cmpItem: cmpItem, compareTable: compareTable,
+        get shortlist() { return state.sl; },
+        setHoodsMode: setHoodsMode, get hoodsMode() { return state.hoodsMode; },
+        get ghostFeatures() { try { return map && map.getSource('ghost') && map.getSource('ghost')._data ? map.getSource('ghost')._data.features.length : 0; } catch (e) { return -1; } },
+        get coneFeatures() { try { return map && map.getSource('north-cone') && map.getSource('north-cone')._data ? map.getSource('north-cone')._data.features.length : 0; } catch (e) { return -1; } }
       };
     } catch (err) {
       console.error('BOOT ERROR', err);

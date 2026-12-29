@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<meta name="description" content="زیلو ۳ بعدی (نسخه ۴) — نقشه ماهواره‌ای سه‌بعدی، فیلتر زمین قابل ساخت (R/M)، امتیازدهی مشارکت، کشف بسته‌های تجمیعی، داشبورد ۲۵ محله و لینک‌های اشتراکی منطقه ۱ تهران">
-<title>زیلو ۳ بعدی · نسخه ۴ | زمین قابل ساخت، تجمیع و تحلیل مشارکت منطقه ۱ تهران</title>
-<link rel="stylesheet" href="assets/maplibre-gl.css?v=4.0">
-<link rel="stylesheet" href="style.css?v=4.0">
+<meta name="description" content="زیلو ۳ بعدی (نسخه ۵) — شبیه‌ساز ساخت سه‌بعدی (قبل/بعد) با بررسی ویوی شمالی، کارت ارائه PNG آماده واتس‌اپ، شاخص سهولت معامله، مقایسه کنار هم، رشد محله‌ها (۱۳۹۰→۱۳۹۵)، نقشه ماهواره‌ای سه‌بعدی، فیلتر زمین قابل ساخت (R/M)، امتیازدهی مشارکت و بسته‌های تجمیعی منطقه ۱ تهران">
+<title>زیلو ۳ بعدی · نسخه ۵ | شبیه‌ساز ساخت، کارت ارائه، مقایسه و تحلیل مشارکت منطقه ۱ تهران</title>
+<link rel="stylesheet" href="assets/maplibre-gl.css?v=5.0">
+<link rel="stylesheet" href="style.css?v=5.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230a1120'/%3E%3Cpath d='M14 46V18l18 14V18l18 14v14H35V32L17 18v28z' fill='%23f5c451'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -23,7 +23,7 @@
         <svg viewBox="0 0 64 64" width="54" height="54"><rect width="64" height="64" rx="15" fill="#0f1a2e"/><path d="M13 47V17l19 15V17l19 15v15H36V31L16 16v31z" fill="#f5c451"/></svg>
       </div>
       <h1 class="loader-title">زیلو <span>۳ بعدی</span> · منطقه ۱</h1>
-      <p class="loader-sub">نقشه ماهواره‌ای سه‌بعدی + موتور امتیازدهی مشارکت در ساخت</p>
+      <p class="loader-sub">شبیه‌ساز ساخت سه‌بعدی، کارت ارائه و موتور امتیازدهی مشارکت در ساخت</p>
       <div class="loader-bar"><div id="loader-fill"></div></div>
       <p id="loader-step" class="loader-step">در حال آماده‌سازی…</p>
     </div>
@@ -213,6 +213,10 @@
         <span id="insp-bs" class="bs-badge" hidden></span>
       </div>
       <div class="drawer-head-actions">
+        <button id="insp-pitch" class="share-btn pitch-btn" type="button" hidden title="ساخت کارت ارائه گرافیکی PNG (آماده واتس‌اپ) برای این فرصت">
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 5h16v14H4zM4 16l4.5-4.5 3.5 3.5 3-3L20 17M9 9.5a1.2 1.2 0 100-2.4 1.2 1.2 0 000 2.4z"/></svg>
+          <span>کارت ارائه</span>
+        </button>
         <button id="insp-share" class="share-btn" type="button" hidden title="کپی لینک مستقیم این عارضه برای ارسال در واتس‌اپ/تلگرام">
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 14a4.5 4.5 0 006.4 0l3.2-3.2a4.5 4.5 0 00-6.4-6.4L11.5 6M14 10a4.5 4.5 0 00-6.4 0L4.4 13.2a4.5 4.5 0 106.4 6.4l1.6-1.6"/></svg>
           <span>کپی لینک</span>
@@ -373,7 +377,42 @@
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
+      <div class="hoods-tabs" id="hoods-tabs" role="tablist" aria-label="حالت نمایش داشبورد محله‌ها">
+        <button type="button" class="ht-btn active" data-hm="matrix" role="tab" aria-selected="true">ماتریس مقایسه ۲۵ محله</button>
+        <button type="button" class="ht-btn" data-hm="growth" role="tab" aria-selected="false">رشد و تحول محله‌ها (۱۳۹۰→۱۳۹۵)</button>
+      </div>
       <div id="hoods-body" class="modal-body hoods-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================= کارت ارائه گرافیکی (Pitch Card) ======================= -->
+  <div id="pitch-modal" class="modal pitch-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pitch-title">
+    <div class="modal-card pitch-card">
+      <div class="modal-head">
+        <div class="hoods-head-txt">
+          <span class="kind-badge gold">کارت ارائه · PNG آماده واتس‌اپ</span>
+          <h2 id="pitch-title">کارت ارائه گرافیکی فرصت</h2>
+        </div>
+        <button id="pitch-close" class="icon-btn sm" type="button" aria-label="بستن کارت ارائه">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="pitch-body">
+        <div class="pitch-stage"><canvas id="pitch-canvas" width="1080" height="1350" aria-label="پیش‌نمایش کارت ارائه"></canvas></div>
+        <div class="pitch-side">
+          <div class="pitch-advisor">
+            <div class="pitch-advisor-title">خط مشاور <small>اختیاری — روی حافظه همین دستگاه ذخیره می‌شود</small></div>
+            <input id="pitch-advisor-name" type="text" autocomplete="name" dir="auto" maxlength="42" placeholder="نام مشاور (مثلاً: مسعود گرامی)">
+            <input id="pitch-advisor-phone" type="tel" inputmode="tel" dir="ltr" maxlength="24" placeholder="شماره تماس مشاور — اختیاری">
+            <div class="pitch-hint">اگر خالی بماند، کارت فقط با برند زیلو ۳ بعدی و بدون شماره تماس نمایش داده می‌شود. هیچ نام یا شماره‌ای به‌صورت خودکار ساخته نمی‌شود.</div>
+          </div>
+          <div class="pitch-actions">
+            <button type="button" class="btn primary grow" id="pitch-download">دانلود تصویر PNG (آماده واتس‌اپ)</button>
+            <button type="button" class="btn" id="pitch-copy">کپی متن خلاصه</button>
+          </div>
+          <div class="note">ابعاد کارت ۱۰۸۰×۱۳۵۰ (نسبت ۴:۵ مناسب واتس‌اپ، تلگرام و اینستاگرام) — کاملاً در مرورگر شما و بدون ارسال داده به سرور ساخته می‌شود. ارقام کارت «برآورد تحلیلی» است و جایگزین دستور نقشه شهرداری و استعلام ثبتی نیست.</div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -419,8 +458,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 
-<script src="assets/maplibre-gl.js?v=4.0"></script>
-<script src="scoring.js?v=4.0"></script>
-<script src="app.js?v=4.0"></script>
+<script src="assets/maplibre-gl.js?v=5.0"></script>
+<script src="scoring.js?v=5.0"></script>
+<script src="app.js?v=5.0"></script>
 </body>
 </html>

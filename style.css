@@ -953,3 +953,227 @@ body.touring #topbar { opacity: .94; }
 @media (min-width: 761px) {
   .dock-grab { display: none !important; }
 }
+
+/* =====================================================================
+   نسخه ۵ — شبیه‌ساز ساخت، شاخص سهولت معامله، کارت ارائه، مقایسه و رشد محله‌ها
+   ===================================================================== */
+
+/* --- دکمه کارت ارائه در سربرگ بازرس --- */
+.share-btn.pitch-btn {
+  border-color: rgba(56, 189, 248, .45); background: rgba(56, 189, 248, .14); color: #7dd3fc;
+}
+.share-btn.pitch-btn:hover { border-color: #38bdf8; filter: brightness(1.08); }
+
+/* --- شبیه‌ساز ساخت سه‌بعدی --- */
+.sim-card {
+  padding: 11px 12px; border-radius: 13px;
+  background: linear-gradient(160deg, rgba(56, 189, 248, .09), rgba(245, 196, 81, .06) 70%, var(--panel-2));
+  border: 1px solid rgba(56, 189, 248, .28);
+}
+.sim-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 9px; }
+.sim-toggle {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid var(--border-strong); background: var(--panel-solid); color: var(--text);
+  font-size: 10.5px; font-weight: 800; cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+}
+.sim-toggle:hover { border-color: #38bdf8; }
+.sim-toggle .sim-sw { position: relative; width: 30px; height: 16px; border-radius: 99px; background: var(--track); transition: background .18s; flex-shrink: 0; }
+.sim-toggle .sim-sw::after { content: ''; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%; background: #cbd5e1; transition: transform .18s, background .18s; }
+.sim-toggle.on { border-color: #38bdf8; background: rgba(56, 189, 248, .16); color: #e0f2fe; }
+.sim-toggle.on .sim-sw { background: #0ea5e9; }
+.sim-toggle.on .sim-sw::after { transform: translateX(-14px); background: #f0f9ff; }
+.sim-ba {
+  margin-right: auto; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid rgba(245, 196, 81, .4); background: var(--gold-soft); color: var(--gold);
+  font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; transition: filter .15s, opacity .15s;
+}
+.sim-ba b { color: var(--text); }
+.sim-ba:hover:not(:disabled) { filter: brightness(1.1); }
+.sim-ba:disabled, .sim-toggle:disabled { opacity: .45; cursor: default; }
+.sim-ba.before { border-color: rgba(148, 163, 184, .4); background: var(--panel-2); color: var(--muted); }
+
+.sim-slider-row { margin-bottom: 8px; }
+.sim-slider-row label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+.sim-slider-row label b { color: var(--text); font-size: 12px; font-weight: 800; }
+.sim-slider-row input[type=range] { width: 100%; height: 20px; accent-color: #38bdf8; margin: 0; cursor: pointer; }
+.sim-slider-row input[type=range]:disabled { opacity: .5; cursor: default; }
+.sim-scale { display: flex; justify-content: space-between; font-size: 9px; color: var(--faint); margin-top: -3px; }
+.sim-scale .sim-zoning-note { color: var(--gold); font-weight: 600; }
+.sim-metrics { margin-top: 4px; }
+.sim-metrics .kv { padding: 7px 9px; }
+.sim-metrics .kv b { font-size: 12.5px; }
+.sim-metrics .kv.hl b { color: #7dd3fc; }
+.sim-metrics .kv.hl { border-color: rgba(56, 189, 248, .4); background: rgba(56, 189, 248, .1); }
+
+.sim-delta { margin-top: 8px; border: 1px solid var(--border); border-radius: 11px; overflow: hidden; background: var(--panel-solid); }
+.sim-delta-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; background: var(--panel-2); font-size: 10px; font-weight: 800; color: var(--text); }
+.sim-delta-head small { font-weight: 500; color: var(--faint); font-size: 9px; }
+.sim-delta table { width: 100%; border-collapse: collapse; font-size: 10px; font-variant-numeric: tabular-nums; }
+.sim-delta th, .sim-delta td { padding: 5px 8px; border-top: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.sim-delta th { font-size: 9px; font-weight: 700; color: var(--muted); }
+.sim-delta td:first-child, .sim-delta th:first-child { text-align: right; color: var(--muted); }
+.sim-delta td.delta-up { color: var(--emerald); font-weight: 800; direction: ltr; }
+.sim-delta td.delta-zero { color: var(--faint); }
+.sim-delta td.after-v { color: #7dd3fc; font-weight: 800; }
+.sim-delta-foot { padding: 5px 9px; font-size: 9px; color: var(--faint); line-height: 1.65; border-top: 1px solid var(--border); }
+
+.sim-north { margin-top: 9px; padding: 8px 9px; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2); }
+.sim-north-tgl { display: flex; align-items: center; gap: 7px; font-size: 10.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+.sim-north-tgl input { accent-color: #38bdf8; width: 15px; height: 15px; margin: 0; }
+.sim-north-tgl small { font-weight: 500; color: var(--faint); font-size: 9.5px; display: block; }
+.sim-north-tgl.disabled { opacity: .45; cursor: default; }
+.north-out { margin-top: 7px; }
+.north-out:empty { display: none; }
+.north-verdict { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
+.north-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 8px; font-size: 10px; font-weight: 800; }
+.north-chip.open { background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(45, 212, 167, .4); }
+.north-chip.half { background: rgba(245, 158, 11, .14); color: var(--amber); border: 1px solid rgba(245, 158, 11, .4); }
+.north-chip.blocked { background: rgba(251, 113, 133, .14); color: var(--rose); border: 1px solid rgba(251, 113, 133, .4); }
+.north-reach { font-size: 10px; color: var(--muted); }
+.north-reach b { color: var(--text); }
+.north-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.north-grid .kv { padding: 6px 8px; }
+.north-grid .kv b { font-size: 11.5px; }
+.north-note { margin-top: 6px; font-size: 9px; color: var(--faint); line-height: 1.65; }
+
+/* --- شاخص سهولت معامله --- */
+.ease-card { padding: 10px 11px; border-radius: 13px; background: var(--panel-2); border: 1px solid var(--border); }
+.ease-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.ease-score { display: flex; align-items: baseline; gap: 2px; height: 46px; padding: 0 12px; border-radius: 12px; background: var(--emerald-soft); border: 1px solid rgba(45, 212, 167, .4); color: var(--emerald); font-weight: 800; }
+.ease-score b { font-size: 22px; line-height: 46px; font-variant-numeric: tabular-nums; }
+.ease-score small { font-size: 9px; font-weight: 600; opacity: .8; }
+.ease-score.mid { background: var(--gold-soft); border-color: rgba(245, 196, 81, .4); color: var(--gold); }
+.ease-score.low { background: rgba(251, 113, 133, .12); border-color: rgba(251, 113, 133, .4); color: var(--rose); }
+.ease-head-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ease-head-txt b { font-size: 12px; font-weight: 800; color: var(--text); }
+.ease-head-txt span { font-size: 9.5px; color: var(--muted); line-height: 1.55; }
+.ease-parts { display: flex; flex-direction: column; gap: 6px; }
+.ease-part { display: grid; grid-template-columns: 118px 1fr 34px; align-items: center; gap: 6px; font-size: 10px; }
+.ease-part-lbl { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ease-part-lbl b { color: var(--text); font-weight: 700; }
+.ease-part-lbl small { color: var(--faint); font-size: 8.5px; }
+.ease-part-track { height: 6px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.ease-part-track i { display: block; height: 100%; border-radius: 99px; }
+.ease-part-val { text-align: left; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); font-size: 10.5px; }
+.ease-note { margin-top: 7px; font-size: 9px; color: var(--faint); line-height: 1.7; }
+
+/* --- مقایسه کنار هم: نشان برنده زمردی --- */
+.cmp-table td.best { color: var(--emerald); font-weight: 800; background: var(--emerald-soft); }
+.cmp-table td.best .win-star { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border-radius: 5px; background: var(--emerald); color: #04231b; font-size: 9px; vertical-align: 1px; }
+.cmp-table th .cmp-kind { display: block; margin-top: 2px; font-size: 8.5px; font-weight: 600; color: var(--faint); }
+.cmp-table td.cmp-num-ltr { direction: ltr; }
+.cmp-legend { margin: -3px 2px 9px; font-size: 9px; color: var(--faint); line-height: 1.75; }
+.cmp-legend b { color: var(--muted); }
+.cmp-ease-strip { margin: 0 0 10px; padding: 7px 9px; border-radius: 10px; border: 1px dashed var(--border); background: var(--panel-2); font-size: 9.5px; color: var(--muted); line-height: 1.9; }
+.cmp-ease-strip b { color: var(--text); }
+.cmp-ease-strip .cmp-ease-item { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; white-space: nowrap; }
+.cmp-ease-strip .cmp-ease-item i { width: 8px; height: 8px; border-radius: 2px; background: var(--gold); display: inline-block; }
+
+/* --- داشبورد: تب رشد و تحول محله‌ها --- */
+.hoods-tabs { display: flex; gap: 6px; padding: 9px 16px 0; flex-wrap: wrap; }
+.ht-btn {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  font-size: 10.5px; font-weight: 800; cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+}
+.ht-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.ht-btn.active { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+.growth-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 11px; }
+.growth-list { display: flex; flex-direction: column; gap: 5px; }
+.gr-row {
+  display: grid; grid-template-columns: 26px 136px 1fr 116px 126px 190px; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2);
+  cursor: pointer; transition: border-color .12s, background .12s; text-align: right; color: var(--text); width: 100%;
+}
+.gr-row:hover, .gr-row:focus { border-color: var(--gold); background: var(--gold-soft); outline: none; }
+.gr-rank { font-size: 10.5px; font-weight: 800; color: var(--faint); text-align: center; }
+.gr-name { font-size: 12px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gr-name small { display: block; font-size: 8.5px; font-weight: 500; color: var(--faint); }
+.gr-bar-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gr-bar-track { flex: 1; height: 12px; border-radius: 99px; background: var(--track); overflow: hidden; position: relative; }
+.gr-bar-fill { display: block; height: 100%; border-radius: 99px; }
+.gr-bar-fill.up { background: linear-gradient(90deg, #0d9488, #2dd4a7); }
+.gr-bar-fill.down { background: linear-gradient(90deg, #fb7185, #e11d48); }
+.gr-pct { min-width: 64px; text-align: left; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; direction: ltr; }
+.gr-pct.up { color: var(--emerald); }
+.gr-pct.down { color: var(--rose); }
+.gr-pop { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; direction: ltr; text-align: center; white-space: nowrap; }
+.gr-pop small { display: block; font-size: 8.5px; font-weight: 500; color: var(--muted); direction: rtl; }
+.gr-abs { font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.gr-zone { font-size: 9.5px; color: var(--muted); line-height: 1.55; }
+.gr-zone b { display: inline-block; height: 19px; line-height: 19px; padding: 0 6px; border-radius: 6px; background: var(--chip); color: var(--text); font-size: 9.5px; letter-spacing: .3px; direction: ltr; }
+.gr-zone small { display: block; color: var(--faint); font-size: 8.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.growth-foot-note { margin-top: 9px; font-size: 9.5px; color: var(--faint); line-height: 1.85; }
+.growth-foot-note b { color: var(--muted); }
+
+/* --- مودال کارت ارائه --- */
+.pitch-modal { z-index: 84; }
+.pitch-card { width: min(1040px, 100%); max-height: 94vh; }
+.pitch-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 14px 16px 18px; overflow-y: auto; }
+.pitch-stage { display: flex; align-items: flex-start; justify-content: center; background: radial-gradient(circle at 30% 20%, rgba(56, 189, 248, .12), transparent 60%), #050810; border: 1px solid var(--border); border-radius: 15px; padding: 12px; min-width: 0; }
+#pitch-canvas { width: auto; max-width: 100%; max-height: 74vh; height: auto; aspect-ratio: 4 / 5; border-radius: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, .6); background: #070b15; display: block; }
+.pitch-side { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.pitch-advisor { padding: 10px 11px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
+.pitch-advisor-title { font-size: 10.5px; font-weight: 800; color: var(--text); margin-bottom: 7px; }
+.pitch-advisor-title small { display: block; font-size: 9px; font-weight: 500; color: var(--faint); }
+.pitch-advisor input { width: 100%; height: 34px; margin-bottom: 6px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--panel-solid); color: var(--text); font-family: inherit; font-size: 11.5px; }
+.pitch-advisor input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px rgba(245, 196, 81, .18); }
+.pitch-advisor input::placeholder { color: var(--faint); font-size: 10.5px; }
+.pitch-hint { font-size: 9px; color: var(--faint); line-height: 1.7; }
+.pitch-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pitch-actions .btn { flex: 1 1 auto; }
+.pitch-side .note { margin-top: 0; font-size: 9px; }
+
+@media (max-width: 760px) {
+  .sim-head { gap: 5px; }
+  .sim-toggle { flex: 1 1 auto; justify-content: center; }
+  .sim-ba { margin-right: 0; flex: 1 1 auto; justify-content: center; }
+  .ease-part { grid-template-columns: 104px 1fr 32px; }
+  .north-grid { grid-template-columns: 1fr 1fr; }
+  .hoods-tabs { padding: 8px 10px 0; }
+  .ht-btn { height: 30px; padding: 0 9px; font-size: 9.5px; flex: 1 1 auto; justify-content: center; }
+  .growth-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .growth-list { overflow-x: auto; padding-bottom: 4px; }
+  .gr-row { min-width: 760px; grid-template-columns: 22px 122px 1fr 96px 104px 160px; }
+  .pitch-modal { padding: 0 !important; align-items: flex-end !important; }
+  .pitch-card { width: 100% !important; max-height: 96vh !important; height: 96vh; border-radius: 20px 20px 0 0; }
+  .pitch-body { grid-template-columns: 1fr; gap: 10px; padding: 10px 11px 16px; }
+  .pitch-stage { padding: 8px; }
+  #pitch-canvas { max-height: 52vh; }
+  .pitch-actions .btn { height: 36px; font-size: 11px; }
+}
+
+.sim-delta td.delta-down { color: var(--rose); font-weight: 800; direction: ltr; }
+
+/* v5: در نمای «بعد» شبیه‌ساز، برچسب نشانگر انتخاب روی حجم پیشنهادی پنهان می‌شود تا حجم واضح دیده شود */
+.sim-after .sel-beacon .beacon-label { display: none; }
+.sim-after .sel-beacon .beacon-pin { opacity: .4; }
+
+/* v5 mobile: کارت‌های رشد محله‌ها به‌جای اسکرول افقی، سه‌ردیفی و جمع‌وجور */
+@media (max-width: 760px) {
+  .growth-list { overflow-x: visible; }
+  .gr-row {
+    min-width: 0; width: 100%;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-areas: "rank name pct" "rank bar bar" "rank pop zone";
+    row-gap: 6px; column-gap: 8px;
+    padding: 8px 10px;
+  }
+  .gr-rank { grid-area: rank; align-self: start; padding-top: 2px; }
+  .gr-name { grid-area: name; white-space: normal; }
+  .gr-pct { grid-area: pct; min-width: 0; text-align: left; font-size: 12.5px; }
+  .gr-bar-wrap { grid-area: bar; }
+  .gr-bar-track { height: 10px; }
+  .gr-pop { grid-area: pop; text-align: right; font-size: 11.5px; }
+  .gr-zone { grid-area: zone; text-align: left; max-width: 150px; }
+  .gr-zone small { white-space: normal; line-height: 1.5; }
+}
+
+/* v5: کنتراست پوسته روشن برای اجزای شبیه‌ساز */
+[data-theme="light"] .sim-toggle.on { color: #075985; border-color: #0284c7; background: rgba(14, 165, 233, .14); }
+[data-theme="light"] .sim-toggle.on .sim-sw { background: #0284c7; }
+[data-theme="light"] .sim-metrics .kv.hl b { color: #0369a1; }
+[data-theme="light"] .sim-delta td.after-v { color: #0369a1; }
+[data-theme="light"] .sim-card { border-color: rgba(14, 165, 233, .38); background: linear-gradient(160deg, rgba(56, 189, 248, .1), rgba(245, 196, 81, .08) 70%, var(--panel-2)); }
+[data-theme="light"] .share-btn.pitch-btn { color: #0369a1; border-color: rgba(3, 105, 161, .4); background: rgba(56, 189, 248, .14); }
+[data-theme="light"] .sim-ba b { color: var(--text); }
