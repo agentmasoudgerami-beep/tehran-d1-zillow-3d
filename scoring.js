@@ -41,6 +41,23 @@
     { max: 1e12, color: '#fbbf24', label: 'بیش از ۵٬۰۰۰ م²' }
   ];
 
+  /* v3.1 — وضعیت ساخت: تفکیک زمین / کم‌تراکم / ساخته‌شده / پرتراکم بر اساس پوشش بنای ۱۴۰۲ */
+  var BUILT_BANDS = [
+    { key: 'land',  label: 'فاقد بنا (زمین)',    tag: 'زمین / فاقد بنا', color: '#f59e0b', range: 'پوشش ۰٪' },
+    { key: 'low',   label: 'کم‌تراکم (۱–۳۵٪)',   tag: 'کم‌تراکم',        color: '#10b981', range: 'پوشش ۱ تا ۳۵٪' },
+    { key: 'built', label: 'ساخته‌شده (۳۵–۶۵٪)', tag: 'ساخته‌شده',       color: '#3b82f6', range: 'پوشش ۳۵ تا ۶۵٪' },
+    { key: 'dense', label: 'پرتراکم (بیش از ۶۵٪)', tag: 'پرتراکم',         color: '#64748b', range: 'بیش از ۶۵٪ پوشش' }
+  ];
+  var BUILT_CAVEAT = 'مبتنی بر هم‌پوشانی با لایه ساختمان‌های ۱۴۰۲ — فاقد بنا ≠ حتماً زمین بایر (نیازمند بازدید میدانی)';
+  function builtBucket(cov) {
+    cov = +cov || 0;
+    if (cov <= 0) return 0;
+    if (cov <= 35) return 1;
+    if (cov <= 65) return 2;
+    return 3;
+  }
+  function builtBand(cov) { return BUILT_BANDS[builtBucket(cov)]; }
+
   var GROUP_COLORS = { R: '#14b8a6', M: '#8b5cf6', S: '#f97316', G: '#65a30d' };
   var GROUP_VARIANTS = {
     R: ['#14b8a6', '#0d9488', '#2dd4a7', '#5eead4', '#0f766e', '#99f6e4'],
@@ -114,6 +131,7 @@
 
   global.ZS = {
     JV_WEIGHTS: JV_WEIGHTS, JV_BANDS: JV_BANDS, AREA_BANDS: AREA_BANDS,
+    BUILT_BANDS: BUILT_BANDS, BUILT_CAVEAT: BUILT_CAVEAT, builtBucket: builtBucket, builtBand: builtBand,
     GROUP_COLORS: GROUP_COLORS, GROUP_VARIANTS: GROUP_VARIANTS,
     FEE_RATIO: FEE_RATIO, EFF_RATIO: EFF_RATIO,
     priceDefault: priceDefault, jvBand: jvBand, jvRating: jvRating, calcJV: calcJV

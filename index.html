@@ -134,12 +134,24 @@
 
       <section class="dsec">
         <h3>رنگ‌آمیزی قطعات</h3>
-        <div class="seg" id="color-modes" role="group" aria-label="حالت رنگ‌آمیزی قطعات">
+        <div class="seg seg-grid" id="color-modes" role="group" aria-label="حالت رنگ‌آمیزی قطعات">
           <button type="button" class="seg-btn active" data-mode="jv">امتیاز مشارکت</button>
           <button type="button" class="seg-btn" data-mode="zone">کد پهنه ۱۴۰۰</button>
           <button type="button" class="seg-btn" data-mode="area">مساحت قطعه</button>
+          <button type="button" class="seg-btn" data-mode="built">وضعیت ساخت</button>
         </div>
         <div id="parcel-legend" class="legend"></div>
+        <div id="built-filter" class="built-filter" role="group" aria-label="فیلتر سریع وضعیت ساخت">
+          <div class="bf-head"><span class="bf-title">فیلتر سریع وضعیت ساخت</span><span id="bf-status" class="bf-status"></span></div>
+          <div class="bf-chips">
+            <button type="button" class="bf-chip active" data-bf="all" aria-pressed="true">همه</button>
+            <button type="button" class="bf-chip" data-bf="land" aria-pressed="false"><i class="bs-dot" style="background:#f59e0b"></i>زمین / فاقد بنا</button>
+            <button type="button" class="bf-chip" data-bf="low" aria-pressed="false"><i class="bs-dot" style="background:#10b981"></i>کم‌تراکم</button>
+            <button type="button" class="bf-chip" data-bf="built" aria-pressed="false"><i class="bs-dot" style="background:#3b82f6"></i>ساخته‌شده</button>
+            <button type="button" class="bf-chip" data-bf="dense" aria-pressed="false"><i class="bs-dot" style="background:#64748b"></i>پرتراکم</button>
+          </div>
+          <div class="bf-note">مبتنی بر هم‌پوشانی با لایه ساختمان‌های ۱۴۰۲ — فاقد بنا ≠ حتماً زمین بایر (نیازمند بازدید میدانی)</div>
+        </div>
       </section>
 
       <section class="dsec">
@@ -187,6 +199,7 @@
         </button>
         <span id="insp-kind" class="kind-badge">قطعه</span>
         <h2 id="insp-title">…</h2>
+        <span id="insp-bs" class="bs-badge" hidden></span>
       </div>
       <button id="insp-close" class="icon-btn sm" type="button" aria-label="بستن جزئیات">
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
@@ -227,6 +240,15 @@
           <option value="M">فقط مختلط (M)</option>
         </select>
       </div>
+      <div class="of-row subrow">
+        <select id="of-built" aria-label="فیلتر وضعیت ساخت">
+          <option value="all">همه وضعیت‌های ساخت</option>
+          <option value="land">زمین / فاقد بنا (۰٪)</option>
+          <option value="low">کم‌تراکم (۱–۳۵٪)</option>
+          <option value="built">ساخته‌شده (۳۵–۶۵٪)</option>
+          <option value="dense">پرتراکم (بیش از ۶۵٪)</option>
+        </select>
+      </div>
       <div class="of-score">
         <label for="of-score">حداقل امتیاز مشارکت: <b id="of-score-val">۵۵</b></label>
         <input id="of-score" type="range" min="40" max="90" step="1" value="55">
@@ -249,8 +271,17 @@
             <option value="3">≤ ۳ مالک</option>
           </select>
         </div>
+        <div class="of-row agg-row subrow">
+          <select id="af-built" aria-label="فیلتر وضعیت ساخت بسته تجمیعی">
+            <option value="all">همه وضعیت‌های ساخت بسته</option>
+            <option value="land">زمین‌های بدون بنا (همه اعضا ۰٪)</option>
+            <option value="low">کم‌تراکم (میانگین ≤ ۳۵٪)</option>
+            <option value="built">ساخته‌شده (میانگین ۳۶–۶۵٪)</option>
+            <option value="dense">پرتراکم (میانگین بیش از ۶۵٪)</option>
+          </select>
+        </div>
         <div class="of-meta"><span id="agg-count">…</span><span class="of-hint">مرتب‌شده بر اساس امتیاز جذابیت تجمیع</span></div>
-        <div class="agg-filter-note">تشخیص هندسی مبتنی بر هم‌مرزی قطعات parcel1 (بازه مشترک ≥ ۴ متر) — بدون اطلاع از وضعیت مالکیت/تفکیک واقعی.</div>
+        <div class="agg-filter-note">تشخیص هندسی مبتنی بر هم‌مرزی قطعات parcel1 (بازه مشترک ≥ ۴ متر) — بدون اطلاع از وضعیت مالکیت/تفکیک واقعی. وضعیت ساخت بسته بر اساس میانگین پوشش بنای ۱۴۰۲ اعضا (همه فاقد بنا / ≤ ۳۵٪ / ۳۶–۶۵٪ / بیش از ۶۵٪) محاسبه می‌شود.</div>
       </div>
     </div>
     <div id="opps-list" class="drawer-body opps-list"></div>

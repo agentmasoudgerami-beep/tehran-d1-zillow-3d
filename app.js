@@ -103,9 +103,10 @@
     theme: 'dark',
     basemap: 'sat',
     colorMode: 'jv',
+    builtFilter: 'all',
     layers: { buildings: true, towers: true, parcels: true, zoning: true, parks: true, comm: true, agg: true },
     oppsTab: 'single',
-    agg: { hood: '', area: 0, owners: 0, limit: 80, filtered: [] },
+    agg: { hood: '', area: 0, owners: 0, built: 'all', limit: 80, filtered: [] },
     aggCalc: null, aggCalcId: -1, cameFromAgg: -1,
     hoodsSort: { key: 'meanJv', dir: -1 },
     tour: null, tourRaf: 0, tourLast: 0,
@@ -119,7 +120,7 @@
     calc: null,
     calcParcel: -1,
     sl: { parcels: [], landmarks: [] },
-    opps: { hood: '', area: 0, group: 'RM', score: 55, limit: 80, filtered: [] },
+    opps: { hood: '', area: 0, group: 'RM', score: 55, built: 'all', limit: 80, filtered: [] },
     search: { results: [], active: -1 },
     zcColors: [],
     zoneCenters: [],
@@ -258,6 +259,12 @@
       P.bdCodes[i] = pad(P.attr.linkidb[i], 8);
       P.idMap.set(P.attr.id[i], i);
     }
+    // v3.1 — وضعیت ساخت هر قطعه (۰ زمین، ۱ کم‌تراکم، ۲ ساخته‌شده، ۳ پرتراکم) و شمارش دقیق هر گروه
+    P.bs = new Uint8Array(P.n); P.builtCounts = [0, 0, 0, 0];
+    for (i = 0; i < P.n; i++) {
+      var _b = ZS.builtBucket(P.attr.coverage[i]);
+      P.bs[i] = _b; P.builtCounts[_b]++;
+    }
 
     // buildings & roads — attrs only
     B = { n: RAW.buildings.n, attr: decodeAttrs(RAW.buildings, RAW.buildings.n) };
@@ -330,6 +337,9 @@
   }
   var JV_COLOR_EXPR = ['step', ['get', 'jv'], '#475569', 40, '#a05f2a', 55, '#e0902a', 65, '#2dd4a7', 75, '#10b981', 85, '#fbbf24'];
   var AREA_COLOR_EXPR = ['step', ['get', 'ar'], '#475569', 300, '#155e75', 600, '#0e7490', 1000, '#06b6d4', 2000, '#67e8f9', 5000, '#fbbf24'];
+  /* v3.1 — bs: 0 فاقد بنا/زمین، 1 کم‌تراکم، 2 ساخته‌شده، 3 پرتراکم */
+  var BUILT_COLOR_EXPR = ['match', ['get', 'bs'], 0, '#f59e0b', 1, '#10b981', 2, '#3b82f6', '#64748b'];
+  var BUILT_FILTER_KEYS = ['all', 'land', 'low', 'built', 'dense'];
 
   function buildStyle() {
     var dark = state.theme === 'dark';
@@ -535,7 +545,7 @@
 
   function setColorMode(mode) {
     state.colorMode = mode;
-    var expr = mode === 'zone' ? zoningMatchExpr() : (mode === 'area' ? AREA_COLOR_EXPR : JV_COLOR_EXPR);
+    var expr = mode === 'zone' ? zoningMatchExpr() : (mode === 'area' ? AREA_COLOR_EXPR : (mode === 'built' ? BUILT_COLOR_EXPR : JV_COLOR_EXPR));
     if (map.getLayer('parcels-fill')) map.setPaintProperty('parcels-fill', 'fill-color', expr);
     document.querySelectorAll('#color-modes .seg-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.mode === mode); });
     renderParcelLegend();
@@ -563,6 +573,12 @@
         h += '<div class="lg-item"><span class="lg-sw" style="background:' + gr.c + '"></span><span class="lg-lbl"><b>' + gr.l + '</b> · ' + fmt(gr.v) + ' ناحیه</span></div>';
       });
       h += '<div class="lg-note">۳۴ کد پهنه در ۴ گروه؛ طیف‌های روشن‌تر/تیره‌تر هر گروه، زیرکدها را نشان می‌دهد. برای جزئیات هر ناحیه روی آن کلیک کنید (با خاموش‌کردن لایه قطعات).</div>';
+    } else if (state.colorMode === 'built') {
+      ZS.BUILT_BANDS.forEach(function (b, bi) {
+        var n = P.builtCounts[bi], pct = P.n ? (n / P.n * 100) : 0;
+        h += '<div class="lg-item"><span class="lg-sw" style="background:' + b.color + '"></span><span class="lg-lbl"><b>' + b.label + '</b> · <span class="lg-cnt">' + fmt(n) + ' قطعه <em>(' + fmt(pct, 1) + '٪)</em></span></span></div>';
+      });
+      h += '<div class="lg-note">' + ZS.BUILT_CAVEAT + '.</div>';
     } else {
       ZS.AREA_BANDS.forEach(function (b) {
         h += '<div class="lg-item"><span class="lg-sw" style="background:' + b.color + '"></span><span class="lg-lbl">' + b.label + '</span></div>';
@@ -570,6 +586,70 @@
       h += '<div class="lg-note">مساحت محاسبه‌شده روی تصویر مسطح UTM 39N (مترمربع).</div>';
     }
     el.innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 4.5) v3.1 — وضعیت ساخت (زمین / کم‌تراکم / ساخته‌شده / پرتراکم)
+   * ------------------------------------------------------------------ */
+  function builtFilterIndex(key) {
+    var k = BUILT_FILTER_KEYS.indexOf(key);
+    return k < 0 ? -1 : k - 1;
+  }
+  function bsChipHtml(i) {
+    var cov = P.attr.coverage[i], bi = P.bs[i], b = ZS.BUILT_BANDS[bi];
+    return '<span class="bs-chip ' + b.key + '" title="' + esc(ZS.BUILT_CAVEAT) + '">' +
+      '<i class="bs-dot" style="background:' + b.color + '"></i>' + b.tag + ' (' + fmt(cov) + '٪)</span>';
+  }
+  function aggBuiltStatus(c) {
+    if (c._bs) return c._bs;
+    var a = P.attr, n = c.members.length, sum = 0, zero = 0;
+    for (var k = 0; k < n; k++) { var v = a.coverage[c.members[k]]; sum += v; if (v === 0) zero++; }
+    var avg = n ? sum / n : 0, st;
+    if (zero === n) {
+      st = { key: 'land', color: '#f59e0b', tag: 'زمین‌های بدون بنا', text: 'زمین‌های بدون بنا · همه اعضا ۰٪', avg: 0 };
+    } else {
+      var bk = ZS.builtBucket(avg); if (bk < 1) bk = 1;
+      var b = ZS.BUILT_BANDS[bk];
+      st = { key: b.key, color: b.color, tag: b.tag, text: b.tag + ' · میانگین پوشش ' + fmt(avg, 1) + '٪', avg: avg };
+    }
+    c._bs = st;
+    return st;
+  }
+  function aggChipHtml(c) {
+    var st = aggBuiltStatus(c);
+    return '<span class="bs-chip ' + st.key + '" title="' + esc(ZS.BUILT_CAVEAT) + '">' +
+      '<i class="bs-dot" style="background:' + st.color + '"></i>' + st.text + '</span>';
+  }
+  function applyBuiltFilterToMap() {
+    if (!map || !map.getLayer('parcels-fill')) return;
+    var bi = builtFilterIndex(state.builtFilter);
+    var fo, lo;
+    if (bi < 0) {
+      fo = ['case', ['boolean', ['feature-state', 'selected'], false], 0.9, ['boolean', ['feature-state', 'hover'], false], 0.86, 0.6];
+      lo = ['case', ['boolean', ['feature-state', 'selected'], false], 1, ['boolean', ['feature-state', 'hover'], false], 1, 0.34];
+    } else {
+      fo = ['case', ['boolean', ['feature-state', 'selected'], false], 0.9, ['boolean', ['feature-state', 'hover'], false], 0.88, ['==', ['get', 'bs'], bi], 0.72, 0.05];
+      lo = ['case', ['boolean', ['feature-state', 'selected'], false], 1, ['boolean', ['feature-state', 'hover'], false], 1, ['==', ['get', 'bs'], bi], 0.6, 0.05];
+    }
+    try {
+      map.setPaintProperty('parcels-fill', 'fill-opacity', fo);
+      map.setPaintProperty('parcels-line', 'line-opacity', lo);
+    } catch (e) { console.warn('applyBuiltFilterToMap', e); }
+  }
+  function setBuiltFilter(key) {
+    if (BUILT_FILTER_KEYS.indexOf(key) < 0) key = 'all';
+    state.builtFilter = key;
+    document.querySelectorAll('#built-filter .bf-chip').forEach(function (b) {
+      var on = b.dataset.bf === key;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var st = $('bf-status');
+    if (st) {
+      if (key === 'all') st.textContent = '';
+      else st.textContent = 'فعال: ' + fmt(P.builtCounts[builtFilterIndex(key)]) + ' از ' + fmt(P.n);
+    }
+    applyBuiltFilterToMap();
   }
 
   function setLayer(key, on) {
@@ -800,6 +880,7 @@
     document.body.classList.add('insp-open');
     document.body.classList.remove('dock-open');
     $('insp-back').hidden = !from;
+    var _ib = $('insp-bs'); if (_ib) _ib.hidden = true;
     $('btn-opps').classList.toggle('active', false);
     renderInspector(kind, id);
     var body = $('insp-body'); if (body) body.scrollTop = 0;
@@ -961,6 +1042,13 @@
     $('insp-kind').textContent = 'قطعه';
     $('insp-kind').className = 'kind-badge gold';
     $('insp-title').textContent = code;
+    var bstat = ZS.BUILT_BANDS[P.bs[i]], ib = $('insp-bs');
+    if (ib) {
+      ib.hidden = false;
+      ib.className = 'bs-badge ' + bstat.key;
+      ib.title = ZS.BUILT_CAVEAT;
+      ib.innerHTML = '<i class="bs-dot" style="background:' + bstat.color + '"></i>' + bstat.tag + ' (' + fmt(cov) + '٪)';
+    }
     $('insp-body').innerHTML = h;
     wireParcelInspector(i);
   }
@@ -1292,7 +1380,7 @@
       '</div>' +
       '<div class="note"><b>محله:</b> ' + esc(c.hood) + ' · <b>پهنه:</b> <bdi dir="ltr">' + esc(c.zcodes.join(' / ')) + '</bdi>' + (c.mixed ? ' (ترکیب سازگار)' : '') +
       (c.roadName ? ' · <b>معبر نزدیک:</b> ' + esc(c.roadName) : '') +
-      ' <br>سطح بازار محله: <b>' + fmt(tier) + ' از ۱۰۰</b> · جانمایی: <span dir="ltr" class="num">' + c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + '</span></div></div>';
+      ' <br>وضعیت ساخت بسته: <b>' + aggBuiltStatus(c).text + '</b> · سطح بازار محله: <b>' + fmt(tier) + ' از ۱۰۰</b> · جانمایی: <span dir="ltr" class="num">' + c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) + '</span></div></div>';
 
     /* --- کارت اعضای بسته --- */
     h += '<div class="sec"><div class="sec-title">قطعات عضو بسته<small>برای بازرسی هر پلاک کلیک کنید</small></div><div class="agg-members">';
@@ -1301,7 +1389,7 @@
       h += '<button type="button" class="agg-member" data-p="' + mi + '">' +
         '<span class="agg-member-score" style="background:' + bnd.color + ';color:#0b1220">' + fmt(jv) + '</span>' +
         '<span class="agg-member-main"><b dir="ltr">' + parcelCode(mi) + '</b>' +
-        '<span>' + fmt(a.area[mi]) + ' م² · ' + esc(CORE.zoningRules[a.zc[mi]].code) + ' · پوشش ' + fmt(a.coverage[mi]) + '٪</span></span>' +
+        '<span>' + fmt(a.area[mi]) + ' م² · ' + esc(CORE.zoningRules[a.zc[mi]].code) + ' · ' + bsChipHtml(mi) + '</span></span>' +
         '<span class="agg-member-go" aria-hidden="true">‹</span></button>';
     });
     h += '</div><div class="note">تشخیص هندسی مبتنی بر هم‌مرزی قطعات <bdi dir="ltr">parcel1</bdi> — بدون اطلاع از وضعیت مالکیت/تفکیک واقعی. مرز مشترک هر جفت عضو ≥ ۴ متر است (تماس گوشه‌ای رد شده). پیش از هرگونه پیشنهاد، وضعیت ثبتی و مالکیت هر پلاک استعلام شود.</div></div>';
@@ -1345,6 +1433,13 @@
     $('insp-kind').textContent = 'بسته تجمیعی';
     $('insp-kind').className = 'kind-badge emerald';
     $('insp-title').textContent = c.id + ' · ' + c.hood + ' — ' + fmt(c.area) + ' م²';
+    var abst = aggBuiltStatus(c), aib = $('insp-bs');
+    if (aib) {
+      aib.hidden = false;
+      aib.className = 'bs-badge ' + abst.key;
+      aib.title = ZS.BUILT_CAVEAT;
+      aib.innerHTML = '<i class="bs-dot" style="background:' + abst.color + '"></i>' + abst.text;
+    }
     $('insp-body').innerHTML = h;
     wireAggInspector(ci);
     scheduleLabelLayout();
@@ -1438,6 +1533,7 @@
     }
     var afa = $('af-area'); if (afa) afa.addEventListener('change', function () { state.agg.area = +afa.value; state.agg.limit = 80; renderAggs(); });
     var afo = $('af-owners'); if (afo) afo.addEventListener('change', function () { state.agg.owners = +afo.value; state.agg.limit = 80; renderAggs(); });
+    var afb = $('af-built'); if (afb) afb.addEventListener('change', function () { state.agg.built = afb.value; state.agg.limit = 80; renderAggs(); });
     var agl = $('agg-list');
     if (agl) agl.addEventListener('click', function (e) {
       var item = e.target.closest('.agg-item');
@@ -1457,6 +1553,7 @@
     sel.addEventListener('change', function () { state.opps.hood = sel.value; state.opps.limit = 80; renderOpps(); });
     $('of-area').addEventListener('change', function () { state.opps.area = +this.value; state.opps.limit = 80; renderOpps(); });
     $('of-group').addEventListener('change', function () { state.opps.group = this.value; state.opps.limit = 80; renderOpps(); });
+    var ofb = $('of-built'); if (ofb) ofb.addEventListener('change', function () { state.opps.built = ofb.value; state.opps.limit = 80; renderOpps(); });
     var sc = $('of-score');
     sc.addEventListener('input', function () { state.opps.score = +this.value; $('of-score-val').textContent = fmt(this.value); state.opps.limit = 80; renderOpps(); });
     $('opps-list').addEventListener('click', function (e) {
@@ -1474,6 +1571,7 @@
       if (o.group === 'R' && a.zg[i] !== 0) return false;
       if (o.group === 'M' && a.zg[i] !== 1) return false;
       if (o.group === 'RM' && a.zg[i] > 1) return false;
+      if (o.built && o.built !== 'all' && P.bs[i] !== builtFilterIndex(o.built)) return false;
       return true;
     });
   }
@@ -1487,7 +1585,7 @@
       '<span class="opp-rank">' + fmt(rank) + '</span>' +
       '<span class="opp-score" style="background:' + band.color + ';color:' + fg + '"><span dir="ltr">' + fmt(jv) + '<small>/۱۰۰</small></span></span>' +
       '<span class="opp-main"><span class="opp-code">' + parcelCode(i) + '</span>' +
-      '<span class="opp-sub">' + esc(hood) + ' · <bdi dir="ltr">' + esc(rule.code) + '</bdi> · پوشش ' + fmt(a.coverage[i]) + '٪</span></span>' +
+      '<span class="opp-sub">' + bsChipHtml(i) + ' · ' + esc(hood) + ' · <bdi dir="ltr">' + esc(rule.code) + '</bdi></span></span>' +
       '<span class="opp-metrics"><b>' + fmt(a.area[i]) + ' م²</b><span dir="ltr">' + fmt(a.width[i]) + '×' + fmt(a.depth[i]) + ' م</span></span></button>';
   }
   function setOppsTab(tab) {
@@ -1510,6 +1608,7 @@
       if (o.area && c.area < o.area) return false;
       if (o.owners === 2 && c.owners !== 2) return false;
       if (o.owners === 3 && c.owners > 3) return false;
+      if (o.built && o.built !== 'all' && aggBuiltStatus(c).key !== o.built) return false;
       return true;
     });
   }
@@ -1520,7 +1619,7 @@
       '<span class="opp-rank">' + fmt(rank) + '</span>' +
       '<span class="opp-score" style="background:' + band.color + ';color:#0b1220"><span dir="ltr">' + fmt(c.score) + '<small>/۱۰۰</small></span></span>' +
       '<span class="opp-main"><span class="opp-code">' + esc(c.id) + ' · ' + esc(c.hood) + '</span>' +
-      '<span class="opp-sub">' + fmt(c.n) + ' پلاک · ' + fmt(c.owners) + ' مالک · <bdi dir="ltr">' + esc(c.zcode) + '</bdi> · جبهه ' + fmt(c.frontage) + ' م</span></span>' +
+      '<span class="opp-sub">' + aggChipHtml(c) + ' · ' + fmt(c.n) + ' پلاک · ' + fmt(c.owners) + ' مالک · <bdi dir="ltr">' + esc(c.zcode) + '</bdi> · جبهه ' + fmt(c.frontage) + ' م</span></span>' +
       '<span class="opp-metrics"><b>' + fmt(c.area) + ' م²</b><span dir="ltr">JV ' + fmt(c.jv, 1) + ' · ' + (c.uplift >= 0 ? '+' : '−') + fmt(Math.abs(c.uplift), 1) + '</span></span></button>';
   }
   function renderAggs(keepScroll) {
@@ -1811,7 +1910,13 @@
     }
     if (state.layers.parcels && z >= 12.6) {
       var fp = map.queryRenderedFeatures(pt, { layers: ['parcels-fill'] });
-      if (fp.length) return { type: 'parcel', id: fp[0].id };
+      if (fp.length) {
+        if (state.builtFilter !== 'all') {
+          var bidx = builtFilterIndex(state.builtFilter);
+          fp = fp.filter(function (f) { return P.bs[f.id] === bidx; });
+        }
+        if (fp.length) return { type: 'parcel', id: fp[0].id };
+      }
     }
     if (state.layers.zoning) {
       var fz = map.queryRenderedFeatures(pt, { layers: ['zoning-fill'] });
@@ -1844,6 +1949,7 @@
       return '<div class="tip-head"><span class="tip-score" style="background:' + band.color + ';color:#0b1220">' + fmt(jv) + ' / ۱۰۰</span>' +
         '<span class="tip-title" dir="ltr">' + parcelCode(id) + '</span></div>' +
         '<div class="tip-sub">' + esc(CORE.hoodDict[a.hood[id]]) + ' · پهنه ' + esc(rule.code) + ' · ' + fmt(a.area[id]) + ' م²</div>' +
+        '<div class="tip-bs">' + bsChipHtml(id) + '</div>' +
         '<div class="tip-sub">پوشش ' + fmt(a.coverage[id]) + '٪ · بر×عمق <span dir="ltr">' + fmt(a.width[id]) + '×' + fmt(a.depth[id]) + '</span> م · معبر ' + fmt(a.roadDist[id]) + ' م</div>' +
         '<div class="tip-bar"><i style="width:' + jv + '%"></i></div>';
     }
@@ -1852,6 +1958,7 @@
       return '<div class="tip-head"><span class="tip-score" style="background:#fbbf24;color:#1c1300">' + fmt(c.score) + ' / ۱۰۰</span>' +
         '<span class="tip-title">بسته ' + esc(c.id) + '</span></div>' +
         '<div class="tip-sub">' + esc(c.hood) + ' · ' + fmt(c.n) + ' پلاک · ' + fmt(c.area) + ' م² · ' + fmt(c.owners) + ' مالک</div>' +
+        '<div class="tip-bs">' + aggChipHtml(c) + '</div>' +
         '<div class="tip-sub">امتیاز مشارکت ترکیبی ' + fmt(c.jv, 1) + ' · جبهه ' + fmt(c.frontage) + ' م</div>' +
         '<div class="tip-bar"><i style="width:' + c.score + '%"></i></div>';
     }
@@ -2004,7 +2111,8 @@
       '<li>در هیچ کجای برنامه این ارتفاع‌ها به‌عنوان ارتفاع رسمی شهرداری ارائه نمی‌شود.</li></ul>';
     h += '<h3>۶) محدودیت‌ها و نکات داده‌ای</h3><ul>' +
       '<li><b>اقدسیه و ازگل:</b> در parcel1 هیچ قطعه‌ای ندارند (۰ پارسل) — نقشه حرارتی برای آن‌ها نمایش داده نمی‌شود.</li>' +
-      '<li><b>پوشش بنا:</b> ' + fmt(c.parcels) + ' قطعه در برابر ' + fmt(c.buildings) + ' بنا؛ ' + fmt(10150) + ' قطعه در لایه ۱۴۰۲ «فاقد بنای ثبت‌شده» هستند (زمین باز/باغ یا ثبت‌نشده) و با امتیاز محافظه‌کارانه ۸۲ در زیرشاخه تخریب لحاظ شده‌اند.</li>' +
+      '<li><b>پوشش بنا:</b> ' + fmt(c.parcels) + ' قطعه در برابر ' + fmt(c.buildings) + ' بنا؛ ' + fmt(P.builtCounts[0]) + ' قطعه در لایه ۱۴۰۲ پوشش بنای ۰٪ دارند (زمین باز/باغ یا ثبت‌نشده) و با امتیاز محافظه‌کارانه ۸۲ در زیرشاخه تخریب لحاظ شده‌اند.</li>' +
+      '<li><b>وضعیت ساخت (تفکیک زمین/ساخته‌شده):</b> نسبت مساحت اشغال‌شده توسط بناهای لایه ۱۴۰۲ به مساحت هر قطعه در ۴ گروه: فاقد بنا/زمین (پوشش دقیقاً ۰٪: ' + fmt(P.builtCounts[0]) + ' قطعه)، کم‌تراکم (۱–۳۵٪: ' + fmt(P.builtCounts[1]) + ')، ساخته‌شده (۳۶–۶۵٪: ' + fmt(P.builtCounts[2]) + ')، پرتراکم (بیش از ۶۵٪: ' + fmt(P.builtCounts[3]) + '). خلاصه بسته تجمیعی = همه اعضا ۰٪ ← «زمین‌های بدون بنا»؛ میانگین وزنی پوشش ≤ ۳۵٪ ← «کم‌تراکم»؛ ۳۶–۶۵٪ ← «ساخته‌شده»؛ بیش از ۶۵٪ ← «پرتراکم». ' + ZS.BUILT_CAVEAT + '.</li>' +
       '<li><b>پهنه ۱۴۰۰:</b> ' + fmt(249) + ' قطعه با «نزدیک‌ترین ناحیه پهنه» تطبیق یافته (پرچم در بازرس) و امتیاز پهنه آن‌ها ۵۵٪ کاهش یافته است.</li>' +
       '<li><b>مختصات برج‌ها:</b> ' + fmt(CORE.landmarks.filter(function (l) { return l.accuracy === 'exact'; }).length) + ' برج دقیق و ' + fmt(CORE.landmarks.filter(function (l) { return l.accuracy !== 'exact'; }).length) + ' برج تقریبی است.</li>' +
       '<li><b>نقشه‌های پایه:</b> ماهواره‌ای Esri World Imagery، تیره/روشن Esri Canvas (Carto در زمان ساخت نیازمند API Key بود)، حالت «برداری آفلاین» کاملاً محلی. در صورت قطع اینترنت، حالت آفلاین را از «نقشه پایه» انتخاب کنید.</li>' +
@@ -2336,6 +2444,10 @@
     $('color-modes').addEventListener('click', function (e) {
       var b = e.target.closest('.seg-btn'); if (b) setColorMode(b.dataset.mode);
     });
+    var bfEl = $('built-filter');
+    if (bfEl) bfEl.addEventListener('click', function (e) {
+      var b = e.target.closest('.bf-chip'); if (b) setBuiltFilter(b.dataset.bf);
+    });
     $('layer-toggles').addEventListener('change', function (e) {
       var c = e.target.closest('input[data-layer]'); if (c) setLayer(c.dataset.layer, c.checked);
     });
@@ -2436,6 +2548,7 @@
     applyThemeToMap();
     addDomMarkers();
     renderParcelLegend();
+    applyBuiltFilterToMap();
     onZoomUi();
     updateCompass();
     $('cnt-bld').textContent = fmt(B.n);
@@ -2512,6 +2625,7 @@
         selectParcel: selectParcel, selectLandmark: selectLandmark, selectBuilding: selectBuilding,
         selectZoning: selectZoning, selectCommunity: selectCommunity,
         setBasemap: setBasemap, setColorMode: setColorMode, setLayer: setLayer, setTheme: setTheme,
+        setBuiltFilter: setBuiltFilter, aggBuiltStatus: aggBuiltStatus, get builtCounts() { return P ? P.builtCounts.slice() : []; },
         fitDistrict: fitDistrict, set3D: set3D, openOpps: openOpps, openShortlist: openShortlist, closeDrawer: closeDrawer,
         searchAll: searchAll, pickSearch: pickSearchResult, toggleStar: toggleStar,
         renderOpps: renderOpps, filteredOpps: filteredOpps, buildParcelSummary: buildParcelSummary,
