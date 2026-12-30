@@ -1247,3 +1247,28 @@ body.touring .zoom-hud, body.touring .map-pill { display: none !important; }
   .plq { font-size: 9.5px; padding: 1px 5px 1.5px 4px; }
   .plaque-pop { width: 236px; }
 }
+
+/* ===================== v6.0 — ضوابط رسمی طرح تفصیلی (شهریور ۱۳۹۸) ===================== */
+.rule-official { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0; }
+.ro-badge { font-size: 9.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); border: 1px solid rgba(245, 196, 81, .4); }
+.ro-cit { font-size: 9.5px; color: var(--muted); }
+.zpills-6 { grid-template-columns: repeat(3, 1fr); }
+.zpills-6 .zpill b { font-size: 12px; }
+.zpills-6 .zpill b small { display: inline; font-size: 8.5px; font-weight: 600; color: var(--muted); }
+.rule-comply { display: flex; flex-direction: column; gap: 4px; margin-top: 7px; }
+.comply-chip { font-size: 10px; line-height: 1.55; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-solid); color: var(--text); }
+.comply-chip.ok { border-color: rgba(45, 212, 167, .45); background: var(--emerald-soft); }
+.comply-chip.warn { border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .12); }
+.comply-chip.gold { border-color: rgba(245, 196, 81, .55); background: var(--gold-soft); font-weight: 700; }
+.comply-chip.muted { color: var(--muted); }
+.rule-cond, .rule-diff, .rule-hr { font-size: 10px; line-height: 1.6; margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: var(--panel-2); color: var(--muted); border-right: 2px solid var(--border); }
+.rule-diff { border-right-color: var(--amber); }
+.rule-hr { border-right-color: var(--emerald); }
+.rule-cond b, .rule-diff b { color: var(--text); }
+.sim-rule { font-size: 10px; line-height: 1.65; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; margin-bottom: 8px; }
+.sim-rule b { color: var(--gold); }
+.sim-over { grid-column: 1 / -1; font-size: 10px; line-height: 1.6; padding: 6px 8px; border-radius: 8px; background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .4); }
+.v6-rule-table th, .v6-rule-table td { white-space: nowrap; font-size: 9.8px; }
+.v6-rule-table tr.cond-row td:first-child b { color: var(--gold); }
+.cond-tag { display: inline-block; font-size: 8.5px; padding: 1px 5px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); margin-right: 4px; }
+@media (max-width: 520px) { .zpills-6 { grid-template-columns: repeat(2, 1fr); } }
