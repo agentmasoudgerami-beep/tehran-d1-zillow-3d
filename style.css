@@ -1549,7 +1549,7 @@ body.touring .zoom-hud, body.touring .map-pill { display: none !important; }
   .hoods-tabs { padding: 8px 10px 0; gap: 6px; }
   .ht-btn { height: 44px; font-size: 12.5px; flex: 1 1 auto; justify-content: center; }
   .hoods-table { min-width: 880px; font-size: 12px; }
-  .h-sort { font-size: 11.5px; padding: 9px 8px 8px; }
+  .h-sort { font-size: 11.5px; padding: 9px 8px 8px; min-height: 44px; justify-content: center; }
   .h-sort small { font-size: 10px; }
   .h-num .h-v { font-size: 13px; }
   .col-name b { font-size: 13px; }
