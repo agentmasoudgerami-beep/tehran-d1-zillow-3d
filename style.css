@@ -1585,3 +1585,96 @@ body.touring .zoom-hud, body.touring .map-pill { display: none !important; }
 .fmt-note { font-size: 10px; color: var(--faint); }
 .opp-score { min-width: 38px; }
 .opp-metrics b, .kv b, .out b { font-variant-numeric: tabular-nums; }
+
+/* =====================================================================
+   v6.2 — مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵): نوار مرجع ماشین‌حساب و جدول داشبورد
+   ===================================================================== */
+.mp-strip {
+  margin: 2px 0 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 196, 81, .32);
+  background: linear-gradient(180deg, rgba(245, 196, 81, .09), rgba(245, 196, 81, .035));
+}
+.mp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mp-title { font-size: 10.5px; font-weight: 800; color: var(--gold); letter-spacing: .1px; }
+.mp-toggle { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); }
+.mp-tg { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10px; font-weight: 700; padding: 3px 9px; border-radius: 7px; cursor: pointer; min-height: 24px; }
+.mp-tg.on { background: var(--gold); color: #1a1203; }
+.mp-ref { margin-top: 6px; }
+.mp-ref-l1 { font-size: 11px; line-height: 1.75; color: var(--text); }
+.mp-ref-l1 b { color: var(--text); }
+.mp-v { font-variant-numeric: tabular-nums; color: var(--muted); }
+.mp-v.on { color: var(--gold); }
+.mp-note { color: var(--amber); font-size: 10px; }
+.mp-tag { display: inline-block; padding: 0 6px; border-radius: 6px; background: rgba(56, 189, 248, .16); color: var(--sky); font-size: 9.5px; font-weight: 800; margin-left: 3px; }
+.mp-subline { margin-top: 4px; font-size: 10px; color: var(--muted); line-height: 1.8; }
+.mp-ovline { margin-top: 5px; padding: 5px 7px; border-radius: 8px; background: rgba(245, 158, 11, .12); border: 1px dashed rgba(245, 158, 11, .4); font-size: 10px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.mp-link, .mp-reset {
+  border: 1px solid var(--gold); background: var(--gold-soft); color: var(--gold);
+  font: inherit; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 8px; cursor: pointer;
+}
+.mp-reset { background: var(--gold); color: #1a1203; }
+.mp-miss { margin-top: 6px; font-size: 11px; font-weight: 800; color: var(--amber); line-height: 1.7; }
+.mp-hint { margin-top: 3px; font-size: 10px; color: var(--muted); line-height: 1.75; }
+.mp-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.mp-chips-lbl { font-size: 9.5px; color: var(--faint); }
+.mp-chip { border: 1px solid var(--border-strong); background: var(--chip); color: var(--text); font: inherit; font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px; cursor: pointer; }
+.mp-chip:hover { border-color: var(--gold); color: var(--gold); }
+.mp-chip.on { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+
+/* داشبورد: بلوک و جدول قیمت نوساز ۱۵۰م+ */
+.mp-block { margin-top: 16px; padding-top: 4px; }
+.mp-block-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+.mp-block-head h3 { margin: 0; font-size: 13.5px; font-weight: 800; color: var(--gold); }
+.mp-block-sub { font-size: 10.5px; color: var(--muted); line-height: 1.8; }
+.mp-tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 13px; background: var(--panel-2); }
+.mp-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.mp-table th, .mp-table td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: middle; }
+.mp-table th { background: var(--panel-2); color: var(--muted); font-weight: 700; white-space: nowrap; }
+.mp-table td.num { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mp-table td.num small { color: var(--faint); font-size: 9.5px; margin-right: 3px; }
+.mp-table .mp-med b { color: var(--gold); font-size: 13px; }
+.mp-table tr.mp-group-row td { background: rgba(245, 196, 81, .08); color: var(--gold); font-weight: 800; font-size: 11px; padding: 5px 9px; }
+.mp-name-cell b { display: block; font-size: 12.5px; }
+.mp-name-cell small { display: block; color: var(--faint); font-size: 9.5px; margin-top: 1px; }
+.mp-note-cell { color: var(--muted); font-size: 10.5px; line-height: 1.7; }
+.mp-block-foot { margin-top: 7px; font-size: 10.5px; color: var(--faint); line-height: 1.85; }
+.mp-info-table { min-width: 760px; }
+
+@media (max-width: 900px) {
+  .mp-title { font-size: 12px; }
+  .mp-tg { min-height: 44px; padding: 0 14px; font-size: 12.5px; }
+  .mp-ref-l1 { font-size: 12.5px; line-height: 1.9; }
+  .mp-note { font-size: 11.5px; }
+  .mp-tag { font-size: 11px; padding: 2px 7px; }
+  .mp-subline { font-size: 12px; }
+  .mp-ovline { font-size: 12px; padding: 7px 8px; }
+  .mp-link, .mp-reset { min-height: 44px; padding: 0 12px; font-size: 12.5px; border-radius: 10px; }
+  .mp-miss { font-size: 12.5px; }
+  .mp-hint { font-size: 11.5px; }
+  .mp-chips { gap: 6px; }
+  .mp-chips-lbl { font-size: 11px; }
+  .mp-chip { min-height: 44px; padding: 0 12px; font-size: 12.5px; }
+  .mp-block-head h3 { font-size: 14.5px; }
+  .mp-block-sub { font-size: 12px; }
+  .mp-block-foot { font-size: 11.5px; }
+}
+
+@media (max-width: 760px) {
+  .mp-tbl-wrap { overflow: visible; border: 0; background: transparent; }
+  .mp-table { min-width: 0; display: block; }
+  .mp-table thead { display: none; }
+  .mp-table tbody { display: block; }
+  .mp-table tr[data-mp] { display: block; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); margin: 0 0 8px; padding: 8px 10px; }
+  .mp-table tr[data-mp] td { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border: 0; padding: 3px 0; text-align: left; white-space: normal; }
+  .mp-table tr[data-mp] td::before { content: attr(data-label); color: var(--muted); font-size: 11.5px; font-weight: 600; flex: 0 0 auto; }
+  .mp-table tr[data-mp] td.mp-name-cell { display: block; padding: 0 0 5px; border-bottom: 1px dashed var(--border); margin-bottom: 4px; text-align: right; }
+  .mp-table tr[data-mp] td.mp-name-cell::before { content: none; }
+  .mp-table tr[data-mp] td.mp-name-cell b { font-size: 14.5px; }
+  .mp-table tr[data-mp] td.mp-name-cell small { font-size: 11px; }
+  .mp-table tr[data-mp] td.mp-note-cell { text-align: left; }
+  .mp-table tr[data-mp] td.mp-med b { font-size: 14px; }
+  .mp-table tr.mp-group-row { display: block; border: 0; background: transparent; padding: 6px 2px 4px; margin: 0; }
+  .mp-table tr.mp-group-row td { display: block; background: transparent; padding: 0; font-size: 12.5px; }
+}

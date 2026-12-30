@@ -1,5 +1,5 @@
 /* =====================================================================
-   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۵.۱)
+   زیلو ۳ بعدی و تحلیل مشارکت | منطقه ۱ تهران (نسخه ۶.۲)
    MapLibre GL JS + موتور امتیازدهی مشارکت (scoring.js)
    نسخه ۴: فیلتر زمین قابل ساخت (R/M)، بارگذاری مرحله‌ای موازی،
    لیبل نقشه پایه، شیت جمع‌وجور موبایل و لینک‌های اشتراکی
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  var VER = '6.1';
+  var VER = '6.2';
   var EMPTY_FC = { type: 'FeatureCollection', features: [] };
   var RAW = {};
   window.ZD = { add: function (name, obj) { RAW[name] = obj; } };
@@ -73,6 +73,8 @@
     },
     money: function (million) { return fmtMoney(million); },
     pricePerM2: function (v) { return fmt(+v, 0) + ' م.ت/م²'; },
+    /* v6.2 — نرخ مرجع بازار: عدد صحیح + واحد «م/م²» (میلیون تومان بر مترمربع) */
+    rate: function (v) { if (v == null || v === '' || isNaN(v)) return '—'; return fmt(+v, 0) + ' م/م²'; },
     count: function (n) { return fmt(n, 0); },
     unit: function (n, w) { return fmt(n, 0) + ' ' + w; },
     delta: function (d, unitTxt) {
@@ -83,6 +85,59 @@
     }
   };
 
+  /* ------------------------------------------------------------------ *
+   * 0.6) v6.2 — مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵)
+   *   منبع یکتای داده: data/market_prices.js (موج ۱). هیچ قیمتی برای محله‌های
+   *   بیرون از فهرست ۱۲گانه ساخته یا حدس زده نمی‌شود؛ lookup برای آن‌ها null است.
+   * ------------------------------------------------------------------ */
+  var PRICE_MIN = 400, PRICE_MAX = 2200, PRICE_STEP = 5;
+  var MPIDX = null;
+  function mpIndex() {
+    if (MPIDX) return MPIDX;
+    var d = RAW.market_prices; if (!d || !d.entries) return null;
+    var byGis = {}, byKey = {}, chipsByHood = {};
+    d.entries.forEach(function (e) {
+      byKey[e.key] = e;
+      (e.gis || []).forEach(function (g) { if (!byGis[g]) byGis[g] = e; });
+      (e.hosts || []).forEach(function (h) { (chipsByHood[h] = chipsByHood[h] || []).push(e); });
+    });
+    MPIDX = { data: d, entries: d.entries, byGis: byGis, byKey: byKey, chipsByHood: chipsByHood };
+    return MPIDX;
+  }
+  function mpForHood(hood) {
+    var ix = mpIndex(); if (!ix || !hood) return null;
+    return ix.byGis[hood] || null;
+  }
+  function mpChipsForHood(hood) {
+    var ix = mpIndex(); if (!ix || !hood) return [];
+    return ix.chipsByHood[hood] || [];
+  }
+  function mpEntryByKey(key) {
+    var ix = mpIndex(); if (!ix || !key) return null;
+    return ix.byKey[key] || null;
+  }
+  function mpMode() { return state.priceMode === 'mean' ? 'mean' : 'median'; }
+  function mpModeWord(m) { return m === 'mean' ? 'میانگین' : 'میانه'; }
+  function mpStat(entry, m) {
+    if (!entry) return null;
+    return +entry[(m === 'mean' ? 'mean' : 'median')];
+  }
+  /* خط مبنای نرخ (در کارت ارائه PNG، کپی خلاصه و روش‌شناسی یکسان) */
+  function mpSourceLine(calc) {
+    var mode = mpMode();
+    if (!calc || !calc.mpRef || calc.mpOverride) {
+      return 'مبنای نرخ: نرخ دستی/فرضی (' + FMT.rate(calc ? calc.price : null) + ')';
+    }
+    var e = mpEntryByKey(calc.mpRef);
+    if (!e) return 'مبنای نرخ: نرخ دستی/فرضی (' + FMT.rate(calc.price) + ')';
+    return 'مبنای نرخ: ' + mpModeWord(mode) + ' نوساز ۱۵۰م+ ' + e.name + ' (' + FMT.rate(mpStat(e, mode)) + ' · ' + 'دی ۱۴۰۵' + ')';
+  }
+  function mpShortBadge(calc) {
+    if (!calc || !calc.mpRef) return 'مرجع دی ۱۴۰۵ برای این محله ثبت نشده — نرخ دستی/فرضی';
+    if (calc.mpOverride) return 'نرخ دستی/فرضی';
+    var e = mpEntryByKey(calc.mpRef); if (!e) return 'نرخ دستی/فرضی';
+    return mpModeWord(mpMode()) + ' نوساز ۱۵۰م+ ' + e.name + ': ' + FMT.rate(mpStat(e, mpMode()));
+  }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -193,6 +248,7 @@
     _v51Close: false, _v51Hud: false,
     pitch: null,           // v5: کارت ارائه
     hoodsMode: 'matrix',   // v5: حالت داشبورد محله‌ها (matrix | growth)
+    priceMode: 'median',   // v6.2: آماره پیش‌فرض مرجع قیمت نوساز ۱۵۰م+ (median | mean)
     opps: { hood: '', area: 0, group: 'RM', score: 55, built: 'all', limit: 80, filtered: [] },
     search: { results: [], active: -1 },
     zcColors: [],
@@ -1269,7 +1325,10 @@
     var rule = CORE.zoningRules[a.zc[i]];
     var hood = CORE.hoodDict[a.hood[i]];
     var tier = CORE.marketTier[hood] == null ? 60 : CORE.marketTier[hood];
-    return { area: a.area[i], ownerShare: 60, occ: rule.occ == null ? 40 : rule.occ, floors: rule.floors == null ? 3 : rule.floors, cost: 35, price: ZS.priceDefault(tier), eff: 0.85, ruleFixed: rule.fixed !== false };
+    var ref = mpForHood(hood);
+    var price = ref ? mpStat(ref, mpMode()) : clamp(ZS.priceDefault(tier), PRICE_MIN, PRICE_MAX);
+    return { area: a.area[i], ownerShare: 60, occ: rule.occ == null ? 40 : rule.occ, floors: rule.floors == null ? 3 : rule.floors, cost: 35, price: price, eff: 0.85, ruleFixed: rule.fixed !== false,
+      mpPrimary: ref ? ref.key : null, mpRef: ref ? ref.key : null, mpOverride: false };
   }
   function getCalc(i) {
     if (state.calcParcel !== i || !state.calc) { state.calc = defaultCalc(i); state.calcParcel = i; }
@@ -1286,6 +1345,100 @@
     return '<div class="calc-row"><div class="calc-row-head"><label class="calc-lbl" for="' + id + '">' + label + '</label>' +
       '<span class="calc-val" id="' + id + '-val"></span></div>' +
       '<input id="' + id + '" type="range" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"></div>';
+  }
+
+  /* ------------------------------------------------------------------ *
+   * v6.2 — نوار مرجع قیمت در ماشین‌حساب + هم‌گام‌سازی اسلایدر و خروجی
+   * ------------------------------------------------------------------ */
+  function mpStripInner(p, calc, hood) {
+    var ix = mpIndex(); if (!ix) return '';
+    var mode = mpMode();
+    var primary = calc.mpPrimary ? ix.byKey[calc.mpPrimary] : null;
+    var ref = calc.mpRef ? ix.byKey[calc.mpRef] : null;
+    var h = '';
+    h += '<div class="mp-head"><span class="mp-title">مرجع نوساز ۱۵۰م+ (دی ۱۴۰۵)</span>' +
+      '<span class="mp-toggle" role="group" aria-label="انتخاب آماره مرجع (میانه یا میانگین)">' +
+      '<button type="button" class="mp-tg' + (mode === 'median' ? ' on' : '') + '" data-mp-mode="median" aria-pressed="' + (mode === 'median') + '">میانه</button>' +
+      '<button type="button" class="mp-tg' + (mode === 'mean' ? ' on' : '') + '" data-mp-mode="mean" aria-pressed="' + (mode === 'mean') + '">میانگین</button>' +
+      '</span></div>';
+    if (ref) {
+      var isSub = !!(primary && ref.key !== primary.key);
+      h += '<div class="mp-ref' + (calc.mpOverride ? ' over' : '') + '' + (isSub ? ' issub' : '') + '">' +
+        '<div class="mp-ref-l1">' + (isSub ? '<span class="mp-tag">زیرمحور</span> ' : '') +
+        '<b>' + esc(ref.name) + ':</b> میانه <b class="mp-v' + (mode === 'median' ? ' on' : '') + '">' + fmt(ref.median) + '</b> م/م² · میانگین <b class="mp-v' + (mode === 'mean' ? ' on' : '') + '">' + fmt(ref.mean) + '</b> (' + FMT.count(ref.count) + ' آگهی)' +
+        (ref.noteShort ? ' <span class="mp-note">· ' + esc(ref.noteShort) + '</span>' : '') + '</div>';
+      if (isSub && primary) {
+        h += '<div class="mp-subline">مرجع محله رسمی (' + esc(primary.name) + '): ' + mpModeWord(mode) + ' ' + FMT.rate(mpStat(primary, mode)) +
+          ' <button type="button" class="mp-link" data-mp-chip="__primary">بازگشت به ' + mpModeWord(mode) + ' ' + esc(primary.name) + '</button></div>';
+      }
+      if (calc.mpOverride) {
+        h += '<div class="mp-ovline"><span>قیمت فعلی دستی: <b>' + FMT.rate(calc.price) + '</b> (خارج از مرجع)</span>' +
+          ' <button type="button" class="mp-reset" data-mp-reset>بازگشت به ' + mpModeWord(mode) + ' محله</button></div>';
+      }
+      h += '</div>';
+    } else {
+      h += '<div class="mp-miss">مرجع دی ۱۴۰۵ برای این محله ثبت نشده — نرخ دستی/فرضی</div>' +
+        '<div class="mp-hint">برای «' + esc(hood) + '» در فهرست ۱۲ محله مرجع عددی ثبت نشده است؛ اسلایدر قیمت را دستی تنظیم کنید. عدد فعلی فقط فرض پیش‌فرض اسلایدر است.</div>';
+    }
+    var chips = [];
+    if (primary && ref && ref.key !== primary.key) chips.push({ key: '__primary', e: primary, active: false });
+    mpChipsForHood(hood).forEach(function (e2) { chips.push({ key: e2.key, e: e2, active: !!(ref && ref.key === e2.key) }); });
+    if (chips.length) {
+      h += '<div class="mp-chips"><span class="mp-chips-lbl">زیرمحور/هم‌جوار:</span>';
+      chips.forEach(function (ch) {
+        h += '<button type="button" class="mp-chip' + (ch.active ? ' on' : '') + '" data-mp-chip="' + ch.key + '">' +
+          esc(ch.e.name) + ': ' + fmt(mpStat(ch.e, mode)) + '</button>';
+      });
+      h += '</div>';
+    }
+    return h;
+  }
+  function mpStripHtml(p, calc, hood) {
+    return '<div class="mp-strip" id="' + p + '-mp-strip" role="group" aria-label="مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵)">' +
+      mpStripInner(p, calc, hood) + '</div>';
+  }
+  /* پس از هر تغییر (آماره/زیرمحور/اسلایدر/بازگشت) هر دو نمایش هم‌گام می‌شوند */
+  function mpSyncCalcUi(kind, hood) {
+    var isAgg = kind === 'agg' || kind === 'aggregation';
+    var c = isAgg ? state.aggCalc : state.calc; if (!c) return;
+    var slider = $(isAgg ? 'ac-price' : 'c-price');
+    if (slider) slider.value = c.price;
+    var strip = $(isAgg ? 'ac-mp-strip' : 'c-mp-strip');
+    if (strip) strip.innerHTML = mpStripInner(isAgg ? 'ac' : 'c', c, hood);
+    if (isAgg) { updateAggCalcLabels(); renderAggCalcOut(); }
+    else { updateCalcLabels(); renderCalcOut(); }
+  }
+  function mpApplyRef(kind, hood, key) {
+    var isAgg = kind === 'agg' || kind === 'aggregation';
+    var c = isAgg ? state.aggCalc : state.calc; if (!c) return;
+    c.mpRef = key; c.mpOverride = false;
+    var e = mpEntryByKey(key);
+    if (e) c.price = mpStat(e, mpMode());
+    mpSyncCalcUi(kind, hood);
+  }
+  function mpStripClick(e, kind, hood) {
+    var isAgg = kind === 'agg' || kind === 'aggregation';
+    var c = isAgg ? state.aggCalc : state.calc; if (!c) return;
+    var tg = e.target.closest('[data-mp-mode]');
+    if (tg) {
+      state.priceMode = tg.getAttribute('data-mp-mode') === 'mean' ? 'mean' : 'median';
+      var ref = c.mpRef ? mpEntryByKey(c.mpRef) : null;
+      if (ref && !c.mpOverride) c.price = mpStat(ref, mpMode());
+      mpSyncCalcUi(kind, hood);
+      return;
+    }
+    var ch = e.target.closest('[data-mp-chip]');
+    if (ch) {
+      var key = ch.getAttribute('data-mp-chip');
+      mpApplyRef(kind, hood, key === '__primary' ? c.mpPrimary : key);
+      return;
+    }
+    var rs = e.target.closest('[data-mp-reset]');
+    if (rs) {
+      if (c.mpPrimary) mpApplyRef(kind, hood, c.mpPrimary);
+      else { c.mpOverride = false; c.price = clamp(c.price, PRICE_MIN, PRICE_MAX); mpSyncCalcUi(kind, hood); }
+      return;
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -1466,7 +1619,8 @@
       rangeRow('c-floors', 'طبقات مفروض', 2, 25, 1, calc.floors) +
       rangeRow('c-occ', 'سطح اشغال مفروض', 20, 70, 1, calc.occ) +
       rangeRow('c-cost', 'هزینه ساخت (میلیون تومان بر م²)', 15, 80, 1, calc.cost) +
-      rangeRow('c-price', 'قیمت فروش (میلیون تومان بر م²)', 40, 350, 5, calc.price) +
+      rangeRow('c-price', 'قیمت فروش (میلیون تومان بر م²)', PRICE_MIN, PRICE_MAX, PRICE_STEP, calc.price) +
+      mpStripHtml('c', calc, hood) +
       '<div class="calc-out-grid" id="calc-out"></div>' +
       '<div class="calc-foot">فرمول: زیربنای ناخالص = مساحت × سطح اشغال × طبقات · قابل‌فروش = ناخالص × ۸۵٪ · ارزش فروش = قابل‌فروش × قیمت · هزینه = ناخالص × هزینه ساخت + ۸٪ عوارض/نظارت · سهم مالک و سازنده بر اساس سهم توافقی. ارقام بر حسب میلیارد/میلیون تومان و صرفاً برآورد است.</div>' +
       '</div></div>';
@@ -1525,6 +1679,7 @@
   }
   function wireParcelInspector(i) {
     var c = state.calc;
+    var hood = CORE.hoodDict[P.attr.hood[i]] || '—';
     updateCalcLabels(); renderCalcOut();
     wireSim();
     var bind = function (id, key) {
@@ -1534,7 +1689,12 @@
         updateCalcLabels(); renderCalcOut();
       });
     };
-    bind('c-owner', 'ownerShare'); bind('c-floors', 'floors'); bind('c-occ', 'occ'); bind('c-cost', 'cost'); bind('c-price', 'price');
+    bind('c-owner', 'ownerShare'); bind('c-floors', 'floors'); bind('c-occ', 'occ'); bind('c-cost', 'cost');
+    /* v6.2 — تغییر دستی اسلایدر قیمت = نرخ دستی/فرضی برای این نشست */
+    var pel = $('c-price');
+    if (pel) pel.addEventListener('input', function () { c.price = +pel.value; c.mpOverride = true; mpSyncCalcUi('parcel', hood); });
+    var strip = $('c-mp-strip');
+    if (strip) strip.addEventListener('click', function (ev) { mpStripClick(ev, 'parcel', hood); });
     var copyBtn = $('btn-copy');
     if (copyBtn) copyBtn.addEventListener('click', function () {
       copyText(buildParcelSummary(i)).then(function (ok) { toast(ok ? 'خلاصه کپی شد — آماده ارسال در واتس‌اپ/تلگرام' : 'کپی ناموفق بود'); });
@@ -1583,6 +1743,7 @@
     lines.push('🏢 پوشش بنای فعلی: ' + FMT.pct(cov) + ' (' + tg.t + ')');
     if (roadNm) lines.push('🛣️ نزدیک‌ترین معبر اصلی: ' + roadNm + ' — ' + fmt(a.roadDist[i]) + ' متر');
     lines.push('💰 برآورد مشارکت (فرض قابل ویرایش، قیمت رسمی نیست):');
+    lines.push('   • ' + mpSourceLine(calc));
     lines.push('   • زیربنای قابل‌فروش: ' + FMT.area(o.sellable) + ' م² × ' + FMT.pricePerM2(calc.price) + ' → ارزش فروش ≈ ' + FMT.money(o.value));
     lines.push('   • سهم مالک (' + fmt(calc.ownerShare) + '٪): ≈ ' + fmtMoney(o.ownerValue) + ' (≈ ' + FMT.area(o.ownerArea) + ' م²)');
     lines.push('   • سود سازنده: ≈ ' + fmtMoney(o.builderProfit) + ' (حاشیه ' + fmt(o.builderMargin, 1) + '٪)');
@@ -1852,7 +2013,10 @@
     if (zcIdx < 0) zcIdx = a.zc[c.members[0]];
     var rule = CORE.zoningRules[zcIdx];
     var tier = CORE.marketTier[c.hood] == null ? 60 : CORE.marketTier[c.hood];
-    return { area: c.area, ownerShare: 60, occ: rule.occ == null ? 40 : rule.occ, floors: rule.floors == null ? 3 : rule.floors, cost: 35, price: ZS.priceDefault(tier), eff: 0.85, zcIdx: zcIdx };
+    var ref = mpForHood(c.hood);
+    var price = ref ? mpStat(ref, mpMode()) : clamp(ZS.priceDefault(tier), PRICE_MIN, PRICE_MAX);
+    return { area: c.area, ownerShare: 60, occ: rule.occ == null ? 40 : rule.occ, floors: rule.floors == null ? 3 : rule.floors, cost: 35, price: price, eff: 0.85, zcIdx: zcIdx,
+      mpPrimary: ref ? ref.key : null, mpRef: ref ? ref.key : null, mpOverride: false };
   }
   function getAggCalc(ci) {
     if (state.aggCalcId !== ci || !state.aggCalc) { state.aggCalc = defaultAggCalc(ci); state.aggCalcId = ci; }
@@ -1953,7 +2117,8 @@
       rangeRow('ac-floors', 'طبقات مفروض', 2, 25, 1, calc.floors) +
       rangeRow('ac-occ', 'سطح اشغال مفروض', 20, 70, 1, calc.occ) +
       rangeRow('ac-cost', 'هزینه ساخت (میلیون تومان بر م²)', 15, 80, 1, calc.cost) +
-      rangeRow('ac-price', 'قیمت فروش (میلیون تومان بر م²)', 40, 350, 5, calc.price) +
+      rangeRow('ac-price', 'قیمت فروش (میلیون تومان بر م²)', PRICE_MIN, PRICE_MAX, PRICE_STEP, calc.price) +
+      mpStripHtml('ac', calc, c.hood) +
       '<div class="note" style="margin-top:2px"><b>نکته تعداد مالکان:</b> این بسته ' + fmt(c.n) + ' پلاک دارد → حداقل ' + fmt(c.owners) + ' مالک/معامله لازم است. سهم مالک (' + fmt(calc.ownerShare) + '٪) سهم کل مالکان از ساختمان جدید است و باید بین آن‌ها تقسیم شود؛ هر پلاک کوچک‌تر سهم کمتری می‌گیرد. ماشین‌حساب کل بسته را یکجا برآورد می‌کند.</div>' +
       '<div class="calc-out-grid" id="agg-calc-out"></div>' +
       '<div class="calc-foot">فرمول یکسان با بازرس تک‌پلاک: زیربنای ناخالص = مساحت کل × سطح اشغال × طبقات · قابل‌فروش = ناخالص × ۸۵٪ · ارزش فروش = قابل‌فروش × قیمت · هزینه = ناخالص × هزینه ساخت + ۸٪ عوارض/نظارت. صرفاً برآورد تحلیلی است.</div>' +
@@ -2026,6 +2191,7 @@
       lines.push('   ' + (k + 1) + ') پلاک ' + parcelCode(mi) + ' | ' + FMT.area(a.area[mi]) + ' م² | امتیاز ' + FMT.score(a.jv[mi]) + ' | پوشش ' + FMT.pct(a.coverage[mi]) + ' | ' + CORE.zoningRules[a.zc[mi]].code);
     });
     lines.push('💰 برآورد مشارکت کل بسته (فرض قابل ویرایش، قیمت رسمی نیست):');
+    lines.push('   • ' + mpSourceLine(calc));
     lines.push('   • زیربنای قابل‌فروش: ' + FMT.area(o.sellable) + ' م² × ' + FMT.pricePerM2(calc.price) + ' → ارزش فروش ≈ ' + FMT.money(o.value));
     lines.push('   • سهم کل مالکان (' + fmt(calc.ownerShare) + '٪): ≈ ' + fmtMoney(o.ownerValue) + ' (≈ ' + FMT.area(o.ownerArea) + ' م²)');
     lines.push('   • سود سازنده: ≈ ' + fmtMoney(o.builderProfit) + ' (حاشیه ' + fmt(o.builderMargin, 1) + '٪)');
@@ -2036,11 +2202,17 @@
   }
   function wireAggInspector(ci) {
     var c = state.aggCalc;
+    var hood = AGG.clusters[ci].hood;
     updateAggCalcLabels(); renderAggCalcOut();
     wireSim();
     var stb = $('btn-ag-star'); if (stb) stb.addEventListener('click', function () { toggleStar('aggregation', ci); refreshStarBtn(stb, 'aggregation', ci); });
     var bind = function (id, key) { var el = $(id); if (!el) return; el.addEventListener('input', function () { c[key] = +el.value; updateAggCalcLabels(); renderAggCalcOut(); }); };
-    bind('ac-owner', 'ownerShare'); bind('ac-floors', 'floors'); bind('ac-occ', 'occ'); bind('ac-cost', 'cost'); bind('ac-price', 'price');
+    bind('ac-owner', 'ownerShare'); bind('ac-floors', 'floors'); bind('ac-occ', 'occ'); bind('ac-cost', 'cost');
+    /* v6.2 — تغییر دستی اسلایدر قیمت = نرخ دستی/فرضی برای این نشست */
+    var pel = $('ac-price');
+    if (pel) pel.addEventListener('input', function () { c.price = +pel.value; c.mpOverride = true; mpSyncCalcUi('agg', hood); });
+    var strip = $('ac-mp-strip');
+    if (strip) strip.addEventListener('click', function (ev) { mpStripClick(ev, 'agg', hood); });
     var cp = $('btn-ag-copy'); if (cp) cp.addEventListener('click', function () {
       copyText(buildAggSummary(ci)).then(function (ok) { toast(ok ? 'خلاصه بسته تجمیعی کپی شد — آماده ارسال' : 'کپی ناموفق بود'); });
     });
@@ -2723,6 +2895,59 @@
   /* ------------------------------------------------------------------ *
    * 16) مودال روش‌شناسی
    * ------------------------------------------------------------------ */
+  /* ------------------------------------------------------------------ *
+   * v6.2 — جدول و متن مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵) برای داشبورد و روش‌شناسی
+   * ------------------------------------------------------------------ */
+  function mpInfoHtml() {
+    var ix = mpIndex(); if (!ix) return '';
+    var d = ix.data;
+    function row(e) {
+      var diff = e.mean - e.median, dp = e.median ? diff / e.median * 100 : 0;
+      var gisTxt = (e.gis && e.gis.length) ? e.gis.join('، ') : ('زیرمحور/هم‌جوار ' + ((e.hosts || []).join('، ') || '—'));
+      return '<tr><td><b>' + esc(e.name) + '</b></td><td>' + esc(e.side) + '</td>' +
+        '<td class="num">' + fmt(e.median) + '</td><td class="num">' + fmt(e.mean) + '</td>' +
+        '<td class="num">' + FMT.count(e.count) + '</td>' +
+        '<td class="num">' + FMT.delta(diff) + ' (' + FMT.delta(dp, '٪') + ')</td>' +
+        '<td>' + esc(e.note || '—') + '</td><td>' + esc(gisTxt) + '</td></tr>';
+    }
+    var h = '<h3>۳‑الف) مرجع قیمت نوساز ۱۵۰متر+ — فهرست کاربر (دی ۱۴۰۵)</h3>' +
+      '<div class="w-disclaimer"><b>مرجع قیمت نوساز ۱۵۰متر+ · فهرست کاربر (دی ۱۴۰۵) — میانه پیشنهادی، نه قیمت قطعی معامله</b></div>' +
+      '<p><b>معیار فهرست:</b> ' + esc(d.criteria) + ' · <b>واحد:</b> ' + esc(d.unitLong) + ' (' + esc(d.unit) + '). «میانه» به‌عنوان آماره پیش‌فرض ماشین‌حساب و کارت ارائه استفاده می‌شود؛ «میانگین» فقط وقتی جای آن را می‌گیرد که کاربر کلید «میانه / میانگین» را عوض کند. این اعداد «مرجع قیمتی» برای برآورد اولیه‌اند، نه قیمت قطعی معامله.</p>' +
+      '<div class="table-wrap"><table class="zrule-table mp-info-table"><thead><tr><th>محله</th><th>سمت</th><th>میانه</th><th>میانگین</th><th>تعداد آگهی</th><th>اختلاف میانگین/میانه</th><th>یادداشت نمونه</th><th>اتصال به لایه GIS</th></tr></thead><tbody>' +
+      d.entries.map(row).join('') + '</tbody></table></div>' +
+      '<ul>' +
+      '<li><b>اتصال محله‌های اصلی:</b> الهیه، زعفرانیه، ولنجک، نیاوران، قیطریه، دارآباد و فرمانیه مستقیماً به پلیگون رسمی communities.shp وصل‌اند (فرمانیه ↔ «دیباجی - فرمانیه»). «اقدسیه» و «ازگل» در parcel1 قطعه ندارند و فقط در مرز محله دیده می‌شوند.</li>' +
+      '<li><b>زیرمحورها (چیپ انتخابی، بدون جایگزینی خودکار):</b> فرشته (روی الهیه)، اندرزگو (روی قیطریه، دزاشیب - حکمت، چیذر)، بلوار ارتش (روی ازگل، سوهانک، اقدسیه) و کامرانیه (روی فرمانیه/نیاوران) پلیگون رسمی GIS ندارند؛ بنابراین هرگز مرجع محله را خودکار عوض نمی‌کنند و فقط به‌عنوان چیپ زیرمحور در ماشین‌حساب قابل انتخاب‌اند.</li>' +
+      '<li><b>محله‌های ثبت‌نشده:</b> برای سایر محله‌های منطقه ۱ (مانند محمودیه، باغ فردوس، تجریش، جماران، کاشانک، اوین، درکه، دربند، گلابدره، امامزاده قاسم، شهرک محلاتی، شهرک غرب، شهرک نفت (گلها)، دزاشیب - حکمت، چیذر، سوهانک و ازگل) هیچ عددی ساخته یا حدس زده نمی‌شود؛ lookup مقدار null برمی‌گرداند و ماشین‌حساب نشان «مرجع دی ۱۴۰۵ برای این محله ثبت نشده — نرخ دستی/فرضی» را با اسلایدر قابل تنظیم نشان می‌دهد.</li>' +
+      '<li><b>بازه اسلایدر قیمت:</b> ' + fmt(PRICE_MIN) + ' تا ' + fmt(PRICE_MAX) + ' میلیون تومان بر مترمربع (گام ' + fmt(PRICE_STEP) + ') — همه ۱۲ میانگین و میانه (بیشینه میانگین ۱٬۷۴۱ زعفرانیه) با فاصله درون اسلایدر جا می‌شوند.</li></ul>';
+    return h;
+  }
+  function mpDashHtml() {
+    var ix = mpIndex(); if (!ix) return '';
+    var d = ix.data;
+    var h = '<div class="mp-block" id="mp-block">' +
+      '<div class="mp-block-head"><h3>قیمت روز نوساز ۱۵۰م+ (دی ۱۴۰۵) — شرق و غرب</h3>' +
+      '<span class="mp-block-sub">فهرست کاربر · واحد: میلیون تومان بر مترمربع (م/م²) · فیلتر: نوساز، ۱۵۰ متر به بالا · «میانه» آماره پیشنهادی (نه قیمت قطعی معامله)</span></div>' +
+      '<div class="mp-tbl-wrap"><table class="mp-table"><thead><tr>' +
+      '<th>محله</th><th>میانه (م/م²)</th><th>میانگین (م/م²)</th><th>اختلاف میانگین/میانه</th><th>تعداد آگهی</th><th>یادداشت نمونه</th></tr></thead><tbody>';
+    ['شرق', 'غرب'].forEach(function (side) {
+      h += '<tr class="mp-group-row"><td colspan="6">' + (side === 'شرق' ? 'شرق منطقه یک' : 'غرب منطقه یک') + '</td></tr>';
+      d.entries.filter(function (e) { return e.side === side; }).forEach(function (e) {
+        var diff = e.mean - e.median, dp = e.median ? diff / e.median * 100 : 0;
+        var mapTxt = (e.gis && e.gis.length) ? ('GIS: ' + e.gis.join('، ')) : (e.name === 'کامرانیه' ? 'زیرمحور هم‌جوار فرمانیه/نیاوران' : ('زیرمحور ' + (e.hosts || []).join('، ')));
+        h += '<tr data-mp="' + e.key + '" data-median="' + e.median + '" data-mean="' + e.mean + '" data-count="' + e.count + '">' +
+          '<td class="mp-name-cell" data-label="محله"><b>' + esc(e.name) + '</b><small>' + esc(mapTxt) + '</small></td>' +
+          '<td class="num mp-med" data-label="میانه (م/م²)"><b>' + fmt(e.median) + '</b></td>' +
+          '<td class="num mp-mean" data-label="میانگین (م/م²)">' + fmt(e.mean) + '</td>' +
+          '<td class="num" data-label="اختلاف میانگین/میانه">' + FMT.delta(diff) + ' <small>' + FMT.delta(dp, '٪') + '</small></td>' +
+          '<td class="num mp-cnt" data-label="تعداد آگهی">' + FMT.count(e.count) + '</td>' +
+          '<td class="mp-note-cell" data-label="یادداشت نمونه">' + esc(e.noteShort || e.note || '—') + '</td></tr>';
+      });
+    });
+    h += '</tbody></table></div>' +
+      '<div class="mp-block-foot">' + esc(d.source) + ' · فیلتر: ' + esc(d.criteria) + '. برای محله‌های بیرون از این فهرست ۱۲تایی مرجعی ثبت نشده و ماشین‌حساب «نرخ دستی/فرضی» نشان می‌دهد. اتصال GIS: فرمانیه ↔ «دیباجی - فرمانیه»؛ فرشته، اندرزگو، بلوار ارتش و کامرانیه پلیگون رسمی ندارند و فقط چیپ زیرمحور/هم‌جوار در ماشین‌حساب‌اند.</div></div>';
+    return h;
+  }
   function renderInfo() {
     var m = CORE.meta, c = m.counts;
     var bc = (P && P.builtCounts) ? P.builtCounts : [null, null, null, null];
@@ -2745,7 +2970,8 @@
       '<p><b>روش:</b> موتور تجمیع روی ' + (ast ? fmt(ast.candidateParcels) : '۲۱٬۲۷۵') + ' قطعه مسکونی نامزد (کاربری مسکونی، پهنه R/M، داخل محدوده رسمی، هر قطعه ۱۳۰ تا ۹۵۰ م²) گراف هم‌مرزی ساخت. دو قطعه فقط وقتی «هم‌مرز» شمرده می‌شوند که طول مرز مشترک آن‌ها <b>≥ ۴ متر</b> باشد؛ تماس گوشه‌ای رد می‌شود (' + (ast ? fmt(427) : '۴۲۷') + ' جفت گوشه‌ای/کوتاه حذف شد). سپس همه خوشه‌های متصل ۲ تا ۴ قطعه‌ای در یک محله با پهنه سازگار و مساحت مجموع ۱٬۰۰۰ تا ۵٬۲۰۰ م² شمارش شدند (' + (ast ? fmt(ast.candidateClusters) : '۱۴٬۲۴۷') + ' خوشه).</p>' +
       '<p><b>امتیاز جذابیت تجمیع (۰–۱۰۰):</b> ۴۵٪ امتیاز مشارکت ترکیبی قطعه یکپارچه (همان فرمول JV) + ۲۰٪ امتیاز بازه بهینه مساحت (اوج ۲٬۰۰۰–۳٬۵۰۰ م²) + ۱۵٪ سهولت مالکیت (۲ مالک ۱۰۰، ۳ مالک ۷۲، ۴ مالک ۵۰) + ۸٪ نظم هندسی اتحاد + ۸٪ پتانسیل تخریب + ۴٪ بازار محله. «ارتقای مقیاس» = اختلاف امتیاز مشارکت قطعه یکپارچه با میانگین وزنی امتیاز تک‌پلاک‌های اعضا. ' + (ast ? fmt(ast.exportedClusters) : '۲۲۰') + ' بسته برتر (در ' + (ast ? fmt(ast.hoodsCovered) : '۱۹') + ' محله) صادر شده‌اند.</p>' +
       '<div class="w-disclaimer"><b>محدودیت صریح:</b> تشخیص بسته‌ها صرفاً هندسی و مبتنی بر هم‌مرزی قطعات parcel1 است — بدون اطلاع از وضعیت مالکیت، تفکیک ثبتی، رابطه مالکان یا امکان معامله. «تعداد مالکان» حداقل تعداد پلاک/معامله با فرض یک مالک برای هر پلاک است و «جبهه خیابانی» طول مرز اتحاد در بافر ۱۲ متری معابر اصلی است. هرگونه مذاکره نیازمند استعلام ثبتی و دستور نقشه است.</div>';
-    h += '<h3>۳) ماشین‌حساب مشارکت در ساخت</h3><p>زیربنای ناخالص = مساحت × سطح اشغال × طبقات مفروض · زیربنای قابل‌فروش = ناخالص × ۸۵٪ · ارزش فروش = قابل‌فروش × قیمت فروش · هزینه ساخت = ناخالص × هزینه بر م² + ۸٪ عوارض/نظارت · سهم مالک/سازنده بر اساس درصد توافقی. <b>همه ارقام «فرض قابل ویرایش کاربر» است و قیمت رسمی نیست.</b></p>';
+    h += '<h3>۳) ماشین‌حساب مشارکت در ساخت</h3><p>زیربنای ناخالص = مساحت × سطح اشغال × طبقات مفروض · زیربنای قابل‌فروش = ناخالص × ۸۵٪ · ارزش فروش = قابل‌فروش × قیمت فروش · هزینه ساخت = ناخالص × هزینه بر م² + ۸٪ عوارض/نظارت · سهم مالک/سازنده بر اساس درصد توافقی. <b>همه ارقام «فرض قابل ویرایش کاربر» است و قیمت رسمی نیست.</b> در نسخه ۶.۲ قیمت فروش پیش‌فرض از مرجع نوساز ۱۵۰م+ (دی ۱۴۰۵) محله می‌آید؛ جزئیات در بخش ۳‑الف.</p>';
+    h += mpInfoHtml();
     h += '<h3>۴) ضوابط رسمی کدهای پهنه ۱۴۰۰ — طرح تفصیلی یکپارچه تهران (اصلاحی شهریور ۱۳۹۸)</h3>' +
       '<div class="w-disclaimer"><b>داده مرجع ضوابط:</b> ضوابط بر اساس دفترچه طرح تفصیلی یکپارچه شهر تهران (اصلاحی شهریور ۱۳۹۸، ارسالی کاربر) — جداول ۱ تا ۴ فصل اول — است؛ نسخه اصلاحی شهریور ۱۳۹۸ طبق مقدمه خودش جانشین قانونی فصل اول نسخه اردیبهشت ۱۳۹۱ است. قواعد فصل دوم (تفکیک و تجمیع، بلندمرتبه‌سازی، پارکینگ، باغات) از نسخه اردیبهشت ۱۳۹۱ (فصل دوم، بخش‌های ۹ تا ۱۴) نقل شده است. <b>برای معاملات قطعی، استعلام مصوبات جدیدتر و دستور نقشه شهرداری الزامی است.</b></div>' +
       '<p>ستون «سطح اشغال» سقف طبقات بالاست؛ در پهنه‌های S و M ستون جداگانه «طبقات پایین» (حداکثر سطح اشغال و تعداد طبقه) در جدول‌های ۲ و ۳ آمده است. زیرشاخص «قابلیت ساخت» (۰–۱۰۰) مشتق از حداکثر تراکم رسمی است: build = ۱۰۰ × (۱ − e^(−FAR / 2.2))؛ برای زیرپهنه‌های شرطی (بدون عدد ثابت) فرض محافظه‌کارانه تحلیلی است، نه عدد رسمی.</p>' +
@@ -2808,7 +3034,7 @@
     h += '<h3>۷‑ب) نسخه ۴ — زمین قابل ساخت (R/M)، لینک مستقیم و سرعت</h3><ul>' +
       '<li><b>فیلتر «فقط قابل ساخت (R/M)» (پیش‌فرض روشن):</b> قطعات پهنه‌های سکونت (R) و مختلط (M) «قابل ساخت» در نظر گرفته می‌شوند؛ قطعات پهنه‌های حفاظت سبز و باز (G — باغ‌ها، پارک‌ها، باغ‌های سفارت‌خانه‌ها) و فعالیت و خدمات (S — مراکز تجاری/اداری/خدماتی) روی نقشه محو (کم‌رنگ) و از شمارش فیلترها خارج می‌شوند؛ توجه کنید پهنه‌های S برای پروژه‌های تجاری ممکن است قابلیت ساخت داشته باشند و با خاموش‌کردن کلید R/M دوباره دیده می‌شوند. شمارش دقیق: از ' + fmt(P ? P.rmCounts.all[0] : 0) + ' قطعه فاقد بنا، ' + fmt(P ? P.rmCounts.rm[0] : 0) + ' قطعه قابل ساخت R/M و ' + fmt(P ? (P.rmCounts.all[0] - P.rmCounts.rm[0]) : 0) + ' قطعه غیر R/M (G: ' + fmt(P ? P.zgCounts.land[3] : 0) + ' · S: ' + fmt(P ? P.zgCounts.land[2] : 0) + ') است. در کل ' + fmt(P ? P.rmCounts.rmTotal : 0) + ' قطعه R/M در برابر ' + fmt(P ? P.rmCounts.nonRm : 0) + ' قطعه غیر R/M وجود دارد. توجه: «قابل ساخت» صرفاً بر پایه گروه پهنه است؛ حتی درون R/M نیز ۱۳۱ قطعه با کاربری فضای سبز و ۲۵۶ قطعه تأسیسات (عمدتاً کوچک) وجود دارد؛ «فاقد بنا ≠ زمین بایر» و کاربرد فعلی قطعه (کاربری) باید در بازدید/استعلام بررسی شود.</li>' +
       '<li><b>لینک مستقیم (Deep Link):</b> پارامترهای نشانی قابل اشتراک‌گذاری هستند: <bdi dir="ltr">?mode=jv|zoning|area|built</bdi>، <bdi dir="ltr">?bf=all|land|low|built|dense</bdi>، <bdi dir="ltr">?rm=1|0</bdi>، <bdi dir="ltr">?parcel=&lt;کد ۱۱ رقمی&gt;</bdi>، <bdi dir="ltr">?agg=AGG-001</bdi>، <bdi dir="ltr">?tower=&lt;شماره برج&gt;</bdi> و <bdi dir="ltr">?hood=&lt;نام محله&gt;</bdi>. دکمه «کپی لینک» در سربرگ بازرس قطعه، بسته تجمیعی و برج شاخص همین نشانی را کپی می‌کند و با بازکردن آن، نقشه مستقیم روی همان عارضه با همان حالت رنگ‌آمیزی و فیلترها می‌نشیند.</li>' +
-      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=6.1</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
+      '<li><b>بارگذاری مرحله‌ای:</b> ابتدا فقط هسته (محله‌ها، برج‌ها) و کاشی‌های قطعات بارگذاری می‌شود تا نقشه سریع رنگ بگیرد؛ سپس جزئیات سنگین (۳۴٬۹۱۵ قطعه، ساختمان‌ها و ۳D آن‌ها، پهنه‌بندی، پارک‌ها، معابر، بسته‌های تجمیعی، داشبورد و تورها) به‌صورت موازی در پس‌زمینه بارگذاری می‌شوند و نشانگر پیشرفت کوچکی پایین صفحه نمایش داده می‌شود. همه اسکریپت‌ها با <bdi dir="ltr">?v=6.2</bdi> بارگذاری می‌شوند تا حافظه موبایل نسخه قدیمی را نشان نکند.</li>' +
       '<li><b>لیبل نقشه پایه:</b> در دکمه «لیبل نقشه پایه» می‌توان نام معابر/عارضه‌های Esri را خاموش کرد؛ در حالت «وضعیت ساخت» این لیبل‌ها به‌صورت خودکار خاموش می‌شوند تا رنگ قطعات و برج‌های ما واضح بماند.</li>' +
       '<li><b>شیت موبایل:</b> کشوی «کنترل نقشه» در موبایل به‌صورت پیش‌فرض حدود نصف صفحه است تا نقشه سه‌بعدی پشت آن قابل دیدن بماند؛ با دستگیره بالای شیت می‌توان آن را کشید/باز کرد (کشیدن به پایین = بستن، به بالا = باز کردن کامل).</li></ul>';
     h += '<h3>۷‑ج) نسخه ۵ — شبیه‌ساز ساخت، شاخص سهولت معامله، کارت ارائه، مقایسه و رشد محله‌ها</h3><ul>' +
@@ -2834,7 +3060,15 @@
     h += '<h3>۷‑و) نسخه ۶.۱ — آماده‌سازی انتشار عمومی (موبایل، ساختمان ۱۴۰۲، یکدستی اعداد)</h3><ul>' +
       '<li><b>تجربه موبایل لمسی (عرض ≤ ۹۰۰ پیکسل):</b> هر پنل (کنترل نقشه، بازرس، فرصت‌ها، سبد بررسی، داشبورد، تور، کارت ارائه) به‌صورت «شیت پایین‌کشیدنی» تمام‌عرض باز می‌شود؛ در هر لحظه فقط یک پنل باز است و در ورود اولیه همه بسته‌اند تا نقشه سه‌بعدی تقریباً تمام صفحه را بگیرد. دسته کشیدن، دکمه بستن ۴۴×۴۴ و اسکرول داخلی هر شیت وجود دارد؛ دکمه‌ها، چیپ‌ها، تَب‌ها و اسلایدرها حداقل ۴۴ پیکسل ناحیه لمس دارند و اندازه متن پایه/برچسب‌ها به ۱۲٫۵ تا ۱۷ پیکسل رسیده است (بدون متن ۹–۱۰ پیکسلی روی برچسب‌های اصلی). نوار بالا روی موبایل به یک ردیف خلوت (برند + جستجو + پوسته) کاهش یافته و کنترل‌های ثانویه به نوار پایین منتقل شده‌اند.</li>' +
       '<li><b>پنل ساختمان‌های خاکستری (۱۴۰۲):</b> با کلیک روی هر بنای معمولی، کارت جمع‌وجور و پرمحتوا باز می‌شود: نام/نوع بنا و محله، مساحت اشغال بنا، ارتفاع و طبقات تخمینی (با برچسب صریح «تخمینی»)، و تطبیق دقیق با پلاک parcel1 زیر بنا (کد پلاک، مساحت پلاک، پهنه ۱۴۰۰ با سقف رسمی طبقات، امتیاز مشارکت) به‌همراه سنجش «طبقات بنا در برابر سقف رسمی ۱۳۹۸» و سهم بنا از پلاک. دکمه «تحلیل کامل پلاک و شبیه‌ساز سه‌بعدی» همان پلاک زیرین را انتخاب می‌کند و کپی لینک/گوگل‌مپس هم موجود است. اگر پلاک زیرین وجود نداشته باشد (اقدسیه و ازگل بدون پوشش parcel1)، به‌جای فضای خالی، همین محدودیت صریح + مختصات + مسیریابی نمایش داده می‌شود. پنل‌های کوتاه (ساختمان، پهنه، محله) به اندازه محتوا جمع می‌شوند تا فضای خالی بزرگ نداشته باشند.</li>' +
-      '<li><b>یکدستی اعداد از یک منبع واحد (FMT):</b> همه اعداد نمایشی فقط از پنجره `FMT` عبور می‌کنند: `FMT.area` (متراژ، گردشدن فقط یک‌جا)، `FMT.score` (امتیاز ۰–۱۰۰ با حداکثر یک اعشار و حذف «٫۰»)، `FMT.pct`، `FMT.money` (میلیون/میلیارد تومان) و `FMT.floors`. فهرست فرصت‌ها، راهنمای شناور، بازرس قطعه/بسته/برج/ساختمان، جدول مقایسه، داشبورد، تور، شبیه‌ساز و کارت ارائه PNG همه از همین توابع می‌خوانند؛ بنابراین متراژ و امتیاز یک پلاک در فهرست، پنل و کارت ارائه عدد یکسان است. مساحت‌ها با منبعشان برچسب می‌خورند: «مساحت پلاک (parcel1)»، «مساحت کل تجمیعی» و «مساحت اشغال بنا (۱۴۰۲)» — چون این سه عدد ذاتاً متفاوت‌اند و نباید با هم اشتباه شوند. کارت ارائه PNG هم چیدمان کاشی‌ها اصلاح شده تا برچسب «طبقات و زیربنای برآوردی» و خط «ضابطه: …» هر کدام ردیف مستقل داشته باشند.</li></ul>';
+      '<li><b>یکدستی اعداد از یک منبع واحد (FMT):</b> همه اعداد نمایشی فقط از پنجره `FMT` عبور می‌کنند: `FMT.area` (متراژ، گردشدن فقط یک‌جا)، `FMT.score` (امتیاز ۰–۱۰۰ با حداکثر یک اعشار و حذف «٫۰»)، `FMT.pct`، `FMT.money` (میلیون/میلیارد تومان) و `FMT.floors`. فهرست فرصت‌ها، راهنمای شناور، بازرس قطعه/بسته/برج/ساختمان، جدول مقایسه، داشبورد، تور، شبیه‌ساز و کارت ارائه PNG همگی از همین توابع می‌خوانند؛ بنابراین متراژ و امتیاز یک پلاک در فهرست، پنل و کارت ارائه عدد یکسان است. مساحت‌ها با منبعشان برچسب می‌خورند: «مساحت پلاک (parcel1)»، «مساحت کل تجمیعی» و «مساحت اشغال بنا (۱۴۰۲)» — چون این سه عدد ذاتاً متفاوت‌اند و نباید با هم اشتباه شوند. کارت ارائه PNG هم چیدمان کاشی‌ها اصلاح شده تا برچسب «طبقات و زیربنای برآوردی» و خط «ضابطه: …» هر کدام ردیف مستقل داشته باشند.</li></ul>';
+    h += '<h3>۷‑ز) نسخه ۶.۲ — مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵) در ماشین‌حساب، داشبورد و کارت ارائه</h3><ul>' +
+      '<li><b>منبع واحد داده:</b> فایل جدید `data/market_prices.js` (موج ۱، همراه با هسته) هر ۱۲ محله شرق/غرب را با `median`، `mean`، `count`، `side`، `note` و برچسب «مرجع کاربر · نوساز ۱۵۰م+ · دی ۱۴۰۵» نگه می‌دارد. فیلتر داده «نوساز · ۱۵۰ متر به بالا» و واحد «میلیون تومان بر مترمربع» است. هیچ قیمتی برای محله‌های بیرون از این فهرست ساخته یا درون‌یابی نمی‌شود؛ lookup برای آن‌ها null است و ماشین‌حساب نشان «مرجع دی ۱۴۰۵ برای این محله ثبت نشده — نرخ دستی/فرضی» با اسلایدر قابل تنظیم می‌دهد.</li>' +
+      '<li><b>بازرس قطعه و بسته تجمیعی:</b> با انتخاب پلاک/بسته، اسلایدر «قیمت فروش» خودکار روی <b>میانه</b> محله مرجع می‌نشیند (مثلاً الهیه ۱٬۵۰۰ · زعفرانیه ۱٬۶۰۰)؛ نوار مرجع زیر اسلایدر هم آن را نشان می‌دهد: «مرجع نوساز ۱۵۰م+ (دی ۱۴۰۵): میانه ۱٬۵۰۰ م/م² · میانگین ۱٬۶۱۰ (۲۶۰ آگهی)» همراه یادداشت نمونه (مثلاً «نمونه ۴۸ کارت اول» یا «بدون ۱ آگهی مستغلات پرت»). کلید کوچک «میانه / میانگین» (پیش‌فرض: میانه) و چیپ زیرمحورها (فرشته: ۱٬۴۵۵ روی الهیه · اندرزگو: ۷۷۵ روی قیطریه/دزاشیب - حکمت/چیذر · بلوار ارتش: ۷۶۶ روی ازگل/سوهانک/اقدسیه · کامرانیه: ۱٬۲۶۷ روی فرمانیه/نیاوران) قابل انتخاب است. تغییر دستی اسلایدر = «نرخ دستی/فرضی» برای همان نشست، با چیپ «بازگشت به میانه محله».</li>' +
+      '<li><b>بازه اسلایدر:</b> از ۴۰–۳۵۰ قدیم به ' + fmt(PRICE_MIN) + '–' + fmt(PRICE_MAX) + ' میلیون تومان بر مترمربع (گام ' + fmt(PRICE_STEP) + ') گسترش یافت تا هر ۱۲ میانه و میانگین (تا بیشینه میانگین ۱٬۷۴۱ زعفرانیه) با فاصله درون اسلایدر جا شوند.</li>' +
+      '<li><b>اتصال GIS و زیرمحورها:</b> ۷ محله پلیگون رسمی دارند (الهیه، زعفرانیه، ولنجک، نیاوران، قیطریه، دارآباد، فرمانیه ↔ «دیباجی - فرمانیه»). فرشته، اندرزگو، بلوار ارتش و کامرانیه پلیگون رسمی ندارند؛ بنابراین مرجع محله را خودکار بازنویسی نمی‌کنند و فقط چیپ انتخابی‌اند. «اقدسیه» و «ازگل» در parcel1 قطعه ندارند.</li>' +
+      '<li><b>کارت ارائه PNG ۱۰۸۰×۱۳۵۰:</b> سهم مالک/سازنده دقیقاً از همان قیمت فعال اسلایدر محاسبه می‌شود (هم‌عدد با بازرس از طریق `FMT.money`) و یک خط مبنای نرخ زیر نوار سهم افزوده شده است: «مبنای نرخ: میانه نوساز ۱۵۰م+ زعفرانیه (۱٬۶۰۰ م/م² · دی ۱۴۰۵)» یا «مبنای نرخ: نرخ دستی/فرضی (… م/م²)» وقتی اسلایدر دستی است یا محله مرجع ندارد.</li>' +
+      '<li><b>داشبورد تحلیل محله‌ها:</b> جدول «قیمت روز نوساز ۱۵۰م+ (دی ۱۴۰۵) — شرق و غرب» با هر ۱۲ ردیف (میانه، میانگین، اختلاف میانگین/میانه، تعداد آگهی، یادداشت نمونه) و تفکیک شرق/غرب؛ در موبایل ردیف‌ها به کارت‌های عمودی تبدیل می‌شوند تا هیچ سرریز افقی نباشد.</li>' +
+      '<li><b>کش‌بستینگ:</b> همه اسکریپت‌ها و استایل‌ها با <bdi dir="ltr">?v=6.2</bdi> بارگذاری می‌شوند.</li></ul>';
     h += '<h3>۸) مجوزها و اعتبارها</h3><ul>' +
       '<li>MapLibre GL JS v4.7.1 — مجوز BSD-3-Clause · فونت Vazirmatn — مجوز SIL OFL 1.1</li>' +
       '<li>تصاویر ماهواره‌ای و نقشه‌های پایه: © Esri, Maxar, Earthstar Geographics, HERE, Garmin, © OpenStreetMap contributors</li>' +
@@ -2931,6 +3165,7 @@
     });
     h += '</tbody></table></div>';
     h += '<div class="hoods-foot-note"><b>روش:</b> «میانگین امتیاز مشارکت» روی قطعات مسکونی R/M با مساحت ≥۲۵۰ م² داخل محدوده رسمی · «فرصت ۸۰+» تعداد قطعات واجد شرایط با امتیاز ≥۸۰ · «بسته‌های تجمیعی» بسته‌های منتخب صادرشده در هر محله · «پوشش parcel1» نسبت مساحت قطعات به مساحت محله (اقدسیه و ازگل در parcel1 قطعه ندارند؛ سوهانک نیز فقط ۰٫۵٪ پوشش دارد) · جمعیت از لایه communities · برج‌ها از ۲۲۴ برج شاخص (فرشته و کامرانیه ذیل الهیه/فرمانیه، آجودانیه ذیل اقدسیه). <b>روی هر ردیف بزنید تا دوربین سه‌بعدی به آن محله پرواز کند.</b></div>';
+    h += mpDashHtml();
     body.innerHTML = h;
   }
 
@@ -4114,6 +4349,7 @@
         jv: a.jv[i], headline: a.jv[i], headlineSub: '', jvLabel: 'امتیاز مشارکت', ease: de.score,
         floors: floors, gross: gross, occ: occ,
         ownerShare: calc.ownerShare, ownerValue: o.ownerValue, builderValue: o.builderValue,
+        price: calc.price, priceSrc: mpSourceLine(calc),
         poly: getParcelPolygon(i), center: [P.cx[i], P.cy[i]],
         url: buildShareUrl('parcel', i), advisor: advisor
       };
@@ -4136,6 +4372,7 @@
       jv: c.jv, headline: c.score, headlineSub: 'مشارکت ترکیبی ' + FMT.score(c.jv) + ' از ۱۰۰', jvLabel: 'امتیاز جذابیت تجمیع', ease: de2.score,
       floors: floors2, gross: gross2, occ: occ2,
       ownerShare: calc2.ownerShare, ownerValue: o2.ownerValue, builderValue: o2.builderValue,
+      price: calc2.price, priceSrc: mpSourceLine(calc2),
       poly: c.geom, center: [c.lon, c.lat],
       url: buildShareUrl('aggregation', id), advisor: advisor
     };
@@ -4272,34 +4509,37 @@
       if (t.sub) ctext(ctx, t.sub, tx + tw - 22, ty + th - 12, { font: '500 16px Vazirmatn', color: '#6b7c96', maxW: tw - 44 });
     });
 
-    // JV split band
-    var jvy = 1014, jvh = 102;
+    // JV split band (v6.2: هم‌گام با اسلایدر قیمت فعال و خط مبنای نرخ)
+    var jvy = 1012, jvh = 96;
     fillRR(ctx, PX, jvy, CW, jvh, 16, 'rgba(245,196,81,.08)', 'rgba(245,196,81,.36)', 1.6);
-    ctext(ctx, 'سهم پیشنهادی مالک (سازنده: مکمل)', PR - 24, jvy + 34, { font: '600 20px Vazirmatn', color: '#f5c451' });
-    var ownTxt = fmt(d.ownerShare) + '٪ · ≈ ' + fmtMoney(d.ownerValue);
-    var bldTxt = fmt(100 - d.ownerShare) + '٪ · ≈ ' + fmtMoney(d.builderValue);
+    ctext(ctx, 'سهم پیشنهادی مالک (سازنده: مکمل)', PR - 24, jvy + 32, { font: '600 20px Vazirmatn', color: '#f5c451' });
+    var ownTxt = fmt(d.ownerShare) + '٪ · ≈ ' + FMT.money(d.ownerValue);
+    var bldTxt = fmt(100 - d.ownerShare) + '٪ · ≈ ' + FMT.money(d.builderValue);
     var oSz = fitFont(ctx, ownTxt, 430, 800, 31, 19);
     var bSz = fitFont(ctx, bldTxt, 430, 800, 31, 19);
-    ctext(ctx, ownTxt, PR - 24, jvy + 78, { font: '800 ' + oSz + 'px Vazirmatn', color: '#f8fafc', maxW: 430 });
-    ctext(ctx, 'سهم سازنده', PX + 24, jvy + 34, { font: '600 20px Vazirmatn', color: '#93a5c0', align: 'left' });
-    ctext(ctx, bldTxt, PX + 24, jvy + 78, { font: '800 ' + bSz + 'px Vazirmatn', color: '#e9eff9', align: 'left', maxW: 430 });
+    ctext(ctx, ownTxt, PR - 24, jvy + 74, { font: '800 ' + oSz + 'px Vazirmatn', color: '#f8fafc', maxW: 430 });
+    ctext(ctx, 'سهم سازنده', PX + 24, jvy + 32, { font: '600 20px Vazirmatn', color: '#93a5c0', align: 'left' });
+    ctext(ctx, bldTxt, PX + 24, jvy + 74, { font: '800 ' + bSz + 'px Vazirmatn', color: '#e9eff9', align: 'left', maxW: 430 });
+
+    // v6.2 — خط مبنای نرخ (میانه/میانگین مرجع نوساز ۱۵۰م+ یا نرخ دستی/فرضی)
+    if (d.priceSrc) ctext(ctx, d.priceSrc, PR, 1134, { font: '600 19px Vazirmatn', color: '#8fa3c0', maxW: CW });
 
     // advisor line
     var adv = d.advisor || { name: '', phone: '' };
     if (adv.name) {
       var line = 'مشاور: ' + adv.name + (adv.phone ? '  ·  ' + faDigitsStr(adv.phone) : '');
-      ctext(ctx, line, PR, 1152, { font: '800 28px Vazirmatn', color: '#f5c451', maxW: CW });
+      ctext(ctx, line, PR, 1164, { font: '800 28px Vazirmatn', color: '#f5c451', maxW: CW });
     } else {
-      ctext(ctx, 'تهیه‌شده با زیلو ۳ بعدی · دستیار تحلیل املاک منطقه ۱ تهران', PR, 1152, { font: '600 23px Vazirmatn', color: '#93a5c0', maxW: CW });
+      ctext(ctx, 'تهیه‌شده با زیلو ۳ بعدی · دستیار تحلیل املاک منطقه ۱ تهران', PR, 1164, { font: '600 23px Vazirmatn', color: '#93a5c0', maxW: CW });
     }
 
     // deep link
-    ctext(ctx, 'لینک مستقیم این فرصت (Deep Link):', PR, 1192, { font: '500 19px Vazirmatn', color: '#93a5c0' });
-    fillRR(ctx, PX, 1204, CW, 56, 13, 'rgba(56,189,248,.09)', 'rgba(56,189,248,.34)', 1.5);
+    ctext(ctx, 'لینک مستقیم این فرصت (Deep Link):', PR, 1200, { font: '500 19px Vazirmatn', color: '#93a5c0' });
+    fillRR(ctx, PX, 1210, CW, 54, 13, 'rgba(56,189,248,.09)', 'rgba(56,189,248,.34)', 1.5);
     var usz = 23;
     ctx.font = '500 ' + usz + 'px Vazirmatn';
     while (usz > 13 && ctx.measureText(d.url).width > CW - 40) { usz -= 1; ctx.font = '500 ' + usz + 'px Vazirmatn'; }
-    ctext(ctx, d.url, PX + 20, 1241, { font: '500 ' + usz + 'px Vazirmatn', color: '#7dd3fc', align: 'left', dir: 'ltr', maxW: CW - 40 });
+    ctext(ctx, d.url, PX + 20, 1246, { font: '500 ' + usz + 'px Vazirmatn', color: '#7dd3fc', align: 'left', dir: 'ltr', maxW: CW - 40 });
 
     // disclaimer
     ctext(ctx, 'ضوابط: طرح تفصیلی یکپارچه تهران (اصلاحی شهریور ۱۳۹۸) — برآورد تحلیلی؛ جایگزین دستور نقشه شهرداری، استعلام ثبتی و کارشناسی رسمی نیست.', PR, 1296, { font: '500 18px Vazirmatn', color: '#6b7c96', maxW: CW });
@@ -4876,6 +5116,7 @@
    * ------------------------------------------------------------------ */
   var WAVE_A = [
     ['core', 18, 'بارگذاری هسته، محله‌ها و ۲۲۴ برج شاخص…'],
+    ['market_prices', 1, 'بارگذاری مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵)…'],
     ['towers', 8, 'آماده‌سازی ۲۲۴ برج شاخص…'],
     ['tiles_parcels', 74, 'بارگذاری کاشی‌های برداری قطعات…']
   ];
@@ -5079,6 +5320,11 @@
         get dash() { return DASH; }, get aggs() { return AGG; }, get tours() { return TOURS; },
         // v6.1 hooks — قالب‌بندی واحد اعداد و اتصال بنا↔پلاک
         fmt: FMT, VER: VER,
+        // v6.2 hooks — مرجع قیمت نوساز ۱۵۰م+ (دی ۱۴۰۵)
+        get mp() { return mpIndex(); }, mpForHood: mpForHood, mpChipsForHood: mpChipsForHood, mpEntryByKey: mpEntryByKey,
+        mpSourceLine: mpSourceLine, mpShortBadge: mpShortBadge, mpStat: mpStat,
+        priceRange: function () { return { min: PRICE_MIN, max: PRICE_MAX, step: PRICE_STEP }; },
+        get priceMode() { return state.priceMode; }, setPriceMode: function (m) { state.priceMode = m === 'mean' ? 'mean' : 'median'; },
         parcelCodeOf: function (i) { return parcelCode(i); },
         parcelUnderPoint: parcelUnderPoint, nearestParcels: nearestParcels,
         buildingLink: function (i) { return state.bldParcel && state.bldParcel.bld === i ? state.bldParcel : null; },
