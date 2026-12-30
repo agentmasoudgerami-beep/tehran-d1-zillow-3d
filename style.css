@@ -1469,8 +1469,9 @@ body.touring .zoom-hud, body.touring .map-pill { display: none !important; }
   .agg-row { grid-template-columns: 1fr 1fr !important; }
   .agg-row #af-hood { grid-column: 1 / -1; }
   .agg-row #af-owners, .agg-row #af-built { grid-column: auto; }
-  .of-score label { font-size: 13.5px; }
-  .of-score label b { font-size: 15px; }
+  .of-score { margin-top: 12px; }
+  .of-score label { font-size: 14px; align-items: center; }
+  .of-score label b { font-size: 17px; background: var(--gold-soft); color: var(--gold); padding: 2px 10px; border-radius: 8px; }
   .of-row select { height: 48px; font-size: 16px; padding: 0 10px; border-radius: 11px; }
   .opps-list { padding: 8px 12px 16px; }
   .opp-item { padding: 12px; gap: 10px; border-radius: 14px; min-height: 68px; }

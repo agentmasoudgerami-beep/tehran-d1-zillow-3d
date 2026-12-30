@@ -1199,6 +1199,7 @@
     document.body.classList.add('insp-open');
     document.body.classList.remove('dock-open');
     $('insp-back').hidden = !from;
+    try { clearHover(); } catch (e) { }   /* v6.1: راهنمای شناور زیر پنل باز نماند */
     var _ib = $('insp-bs'); if (_ib) _ib.hidden = true;
     $('btn-opps').classList.toggle('active', false);
     if (state.tour) exitTour(true);
@@ -1216,6 +1217,7 @@
     $('inspector').hidden = true; $('shortlist-panel').hidden = true;
     $('opps-panel').hidden = false;
     document.body.classList.remove('insp-open'); document.body.classList.remove('dock-open');
+    try { clearHover(); } catch (e) { }
     $('btn-opps').classList.add('active'); $('btn-shortlist').classList.remove('active');
     if (state.oppsTab === 'agg') renderAggs(); else renderOpps();
   }
